@@ -18,7 +18,8 @@ jobs:
     name: Detectar cambios
     runs-on: ubuntu-latest
     outputs:
-      frontend: ${{ steps.filter.outputs.frontend }}
+      # Solo corre el frontend si cambió Y ya existe frontend/package.json
+      frontend: ${{ steps.filter.outputs.frontend == 'true' && steps.exists.outputs.frontend == 'true' }}
       backend: ${{ steps.filter.outputs.backend }}
     steps:
       - uses: actions/checkout@v5
@@ -32,6 +33,14 @@ jobs:
               - 'backend/**'
               - 'ai/**'
               - 'samples/**'
+      - name: ¿Ya hay proyecto de frontend?
+        id: exists
+        run: |
+          if [ -f frontend/package.json ]; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "frontend=false" >> "$GITHUB_OUTPUT"
+          fi
 
   frontend:
     name: Frontend (lint + build)
