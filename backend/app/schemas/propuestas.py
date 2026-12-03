@@ -1,6 +1,7 @@
 """Datos de propuestas y revisiones."""
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Annotated
 from uuid import UUID
 
@@ -8,6 +9,15 @@ from pydantic import BaseModel, StringConstraints
 
 Titulo = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Mensaje = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+
+
+class EstadoPropuesta(StrEnum):
+    """Los mismos valores del enum estado_propuesta de la base de datos."""
+
+    ABIERTA = "abierta"
+    AJUSTES = "ajustes"
+    APROBADA = "aprobada"
+    RECHAZADA = "rechazada"
 
 
 class Revision(BaseModel):
