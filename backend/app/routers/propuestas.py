@@ -5,12 +5,20 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile, status
 
-from app.auth import EsMiembroDePropuesta, PuedeProponer
+from app.auth import EsMiembro, EsMiembroDePropuesta, PuedeProponer
 from app.config import get_settings
 from app.db import Db
 from app.schemas.comunes import Rol
+from app.schemas.consultas import PropuestaDetalle
 from app.schemas.decisiones import DecisionCrear, DecisionTomada
-from app.schemas.propuestas import Mensaje, PropuestaCreada, Revision, Titulo
+from app.schemas.propuestas import (
+    EstadoPropuesta,
+    Mensaje,
+    Propuesta,
+    PropuestaCreada,
+    Revision,
+    Titulo,
+)
 from app.servicios.archivos import guardar_revision, leer_ifc
 from app.servicios.bd import llamar_funcion
 from app.servicios.procesamiento import procesar_en_segundo_plano
@@ -117,3 +125,60 @@ def decidir(
         },
     )
     return DecisionTomada.model_validate(tomada)
+
+
+@router.get("/proyectos/{proyecto_id}/propuestas", response_model=list[Propuesta])
+def listar_propuestas(
+    proyecto_id: UUID,
+    miembro: EsMiembro,
+    db: Db,
+    estado: EstadoPropuesta | None = None,
+    disciplina: str | None = None,
+) -> list[Propuesta]:
+    consulta = db.table("propuestas").select("*").eq("proyecto_id", str(proyecto_id))
+    if estado:
+        consulta = consulta.eq("estado", estado)
+    if disciplina:
+        consulta = consulta.eq("disciplina", disciplina.strip().lower())
+    return consulta.order("numero", desc=True).execute().data
+
+
+@router.get("/propuestas/{propuesta_id}", response_model=PropuestaDetalle)
+def ver_propuesta(
+    propuesta_id: UUID, miembro: EsMiembroDePropuesta, db: Db
+) -> PropuestaDetalle:
+    """Todo lo que necesita la pantalla de revisión del coordinador."""
+    propuesta = db.table("propuestas").select("*").eq("id", str(propuesta_id)).execute().data[0]
+    revisiones = (
+        db.table("revisiones")
+        .select("*")
+        .eq("propuesta_id", str(propuesta_id))
+        .order("numero", desc=True)
+        .execute()
+        .data
+    )
+    ultima = revisiones[0]["id"]
+    cambios = db.table("cambios").select("*").eq("revision_id", ultima).execute().data
+    choques = (
+        db.table("choques")
+        .select("*")
+        .or_(f"revision_a.eq.{ultima},revision_b.eq.{ultima}")
+        .neq("estado", "cerrado")
+        .execute()
+        .data
+    )
+    decisiones = (
+        db.table("decisiones")
+        .select("*")
+        .eq("propuesta_id", str(propuesta_id))
+        .order("fecha", desc=True)
+        .execute()
+        .data
+    )
+    return PropuestaDetalle(
+        propuesta=propuesta,
+        revisiones=revisiones,
+        cambios=cambios,
+        choques=choques,
+        decisiones=decisiones,
+    )
