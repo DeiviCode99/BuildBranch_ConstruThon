@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from postgrest.exceptions import APIError
 
 from app import auth
 from app.auth import Usuario
@@ -24,6 +25,11 @@ ACCIONES = ("select", "insert", "update", "delete")
 
 def respuesta(data=None, count=None) -> SimpleNamespace:
     return SimpleNamespace(data=data if data is not None else [], count=count)
+
+
+def error_bd(mensaje: str, detalle: str = "", codigo: str = "P0001") -> APIError:
+    """Error como el que devuelve Supabase cuando una función hace RAISE EXCEPTION."""
+    return APIError({"message": mensaje, "details": detalle, "code": codigo, "hint": None})
 
 
 class _Consulta:
@@ -47,7 +53,10 @@ class _Consulta:
         preparada = self.base.respuestas.get(clave, respuesta())
         # Una lista de respuestas se entrega en orden, una por llamada
         if isinstance(preparada, list):
-            return preparada.pop(0) if preparada else respuesta()
+            preparada = preparada.pop(0) if preparada else respuesta()
+        # Una excepción preparada simula un error de la base (por ejemplo, de una función)
+        if isinstance(preparada, Exception):
+            raise preparada
         return preparada
 
 

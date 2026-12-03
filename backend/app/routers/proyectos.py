@@ -21,13 +21,15 @@ from app.schemas.proyectos import (
     ProyectoResumen,
 )
 from app.servicios.actividad import registrar_actividad
+from app.servicios.bd import llamar_funcion
 
 router = APIRouter(tags=["proyectos"])
 
 
 @router.post("/proyectos", response_model=Proyecto, status_code=status.HTTP_201_CREATED)
 def crear_proyecto(datos: ProyectoCrear, usuario: UsuarioActual, db: Db) -> Proyecto:
-    respuesta = db.rpc(
+    creado = llamar_funcion(
+        db,
         "crear_proyecto",
         {
             "p_nombre": datos.nombre,
@@ -35,8 +37,8 @@ def crear_proyecto(datos: ProyectoCrear, usuario: UsuarioActual, db: Db) -> Proy
             "p_propietario": str(usuario.id),
             "p_disciplina": datos.disciplina,
         },
-    ).execute()
-    return Proyecto.model_validate(respuesta.data)
+    )
+    return Proyecto.model_validate(creado)
 
 
 @router.get("/proyectos", response_model=list[ProyectoConMiRol])
