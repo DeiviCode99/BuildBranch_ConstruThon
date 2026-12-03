@@ -1,0 +1,28 @@
+"""Configuración leída de variables de entorno o del archivo backend/.env."""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    entorno: str = "local"
+
+    supabase_url: str = ""
+    supabase_service_role_key: str = ""
+
+    llm_api_key: str = ""
+
+    cors_origenes: str = "http://localhost:5173"
+    max_ifc_mb: int = 50
+
+    @property
+    def lista_cors(self) -> list[str]:
+        return [o.strip() for o in self.cors_origenes.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

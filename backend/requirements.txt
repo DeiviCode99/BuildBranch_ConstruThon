@@ -1,0 +1,11 @@
+# Dependencias del backend (el CI instala desde este archivo)
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic-settings>=2.4
+python-multipart>=0.0.9   # subida de archivos IFC (UploadFile)
+httpx>=0.27               # llamadas HTTP y TestClient en los tests
+
+# Se agregan cuando se usen:
+# supabase                # cliente de Supabase (db.py)
+# pyjwt[crypto]           # verificar el token de Supabase Auth (auth.py)
+# ifcopenshell            # motor IFC
