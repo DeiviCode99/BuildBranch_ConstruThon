@@ -1,0 +1,28 @@
+# Verifica que cada PR respete la convención de ramas del equipo
+name: PR checks
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+jobs:
+  branch-name:
+    name: Nombre de rama
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validar rama origen y destino
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          echo "PR: $HEAD -> $BASE"
+          if [ "$BASE" = "main" ]; then
+            if [ "$HEAD" != "develop" ] && [[ ! "$HEAD" =~ ^hotfix/ ]]; then
+              echo "::error::A main solo entran PR desde develop o hotfix/*"
+              exit 1
+            fi
+          elif [[ ! "$HEAD" =~ ^(feat|fix|hotfix|docs|chore)/[a-z0-9._-]+$ ]]; then
+            echo "::error::Rama '$HEAD' inválida. Usa feat/, fix/, hotfix/, docs/ o chore/ + minusculas-con-guiones (ej: feat/back-ifc-diff)"
+            exit 1
+          fi
+          echo "Nombre de rama correcto"
