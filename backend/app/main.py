@@ -12,6 +12,7 @@ from app.routers import (
     asistente,
     avisos,
     choques,
+    cuenta,
     invitaciones,
     miembros,
     propuestas,
@@ -50,5 +51,6 @@ for modulo in (
     choques,
     avisos,
     asistente,
+    cuenta,
 ):
     app.include_router(modulo.router)

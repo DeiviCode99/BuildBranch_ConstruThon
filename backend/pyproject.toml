@@ -17,3 +17,9 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.ruff.lint.isort]
+# La carpeta backend/supabase/ (migraciones) confunde a ruff: sin esto cree que
+# "supabase" es código del proyecto y no la librería.
+known-first-party = ["app"]
+known-third-party = ["supabase"]
