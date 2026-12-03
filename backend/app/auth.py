@@ -66,23 +66,27 @@ def usuario_actual(
 
 UsuarioActual = Annotated[Usuario, Depends(usuario_actual)]
 
+def _buscar_membresia(db: Client, proyecto_id: UUID, usuario_id: UUID) -> Miembro | None:
+    respuesta = (
+        db.table("miembros")
+        .select("rol, disciplina")
+        .eq("proyecto_id", str(proyecto_id))
+        .eq("usuario_id", str(usuario_id))
+        .limit(1)
+        .execute()
+    )
+    if not respuesta.data:
+        return None
+    return Miembro(proyecto_id=proyecto_id, usuario_id=usuario_id, **respuesta.data[0])
+
+
 def miembro_actual(
     proyecto_id: UUID,
     usuario: UsuarioActual,
     db: Annotated[Client, Depends(get_db)],
 ) -> Miembro | None:
     """Rol y disciplina del usuario en el proyecto, o None si no es miembro."""
-    respuesta = (
-        db.table("miembros")
-        .select("rol, disciplina")
-        .eq("proyecto_id", str(proyecto_id))
-        .eq("usuario_id", str(usuario.id))
-        .limit(1)
-        .execute()
-    )
-    if not respuesta.data:
-        return None
-    return Miembro(proyecto_id=proyecto_id, usuario_id=usuario.id, **respuesta.data[0])
+    return _buscar_membresia(db, proyecto_id, usuario.id)
 
 
 def requiere_rol(*roles: Rol):
@@ -108,3 +112,49 @@ def requiere_rol(*roles: Rol):
 EsMiembro = Annotated[Miembro, Depends(requiere_rol())]
 EsAdministrador = Annotated[Miembro, Depends(requiere_rol(Rol.PROPIETARIO, Rol.COORDINADOR))]
 EsPropietario = Annotated[Miembro, Depends(requiere_rol(Rol.PROPIETARIO))]
+PuedeProponer = Annotated[
+    Miembro, Depends(requiere_rol(Rol.PROPIETARIO, Rol.COORDINADOR, Rol.COLABORADOR))
+]
+
+
+# --------------------------------------------------------------------------
+# Rutas sin proyecto_id en la URL (/propuestas/{id}, /revisiones/{id}):
+# el proyecto se averigua desde el recurso. Si el recurso no existe o la
+# persona no es miembro, 404 en ambos casos (no se revela qué existe).
+# --------------------------------------------------------------------------
+
+
+def _miembro_por_recurso(
+    db: Client, tabla: str, recurso_id: UUID, usuario_id: UUID, no_encontrado: str
+) -> Miembro:
+    respuesta = (
+        db.table(tabla).select("proyecto_id").eq("id", str(recurso_id)).limit(1).execute()
+    )
+    miembro = (
+        _buscar_membresia(db, UUID(respuesta.data[0]["proyecto_id"]), usuario_id)
+        if respuesta.data
+        else None
+    )
+    if miembro is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, no_encontrado)
+    return miembro
+
+
+def miembro_de_propuesta(
+    propuesta_id: UUID, usuario: UsuarioActual, db: Annotated[Client, Depends(get_db)]
+) -> Miembro:
+    return _miembro_por_recurso(
+        db, "propuestas", propuesta_id, usuario.id, "Propuesta no encontrada"
+    )
+
+
+def miembro_de_revision(
+    revision_id: UUID, usuario: UsuarioActual, db: Annotated[Client, Depends(get_db)]
+) -> Miembro:
+    return _miembro_por_recurso(
+        db, "revisiones", revision_id, usuario.id, "Revisión no encontrada"
+    )
+
+
+EsMiembroDePropuesta = Annotated[Miembro, Depends(miembro_de_propuesta)]
+EsMiembroDeRevision = Annotated[Miembro, Depends(miembro_de_revision)]
