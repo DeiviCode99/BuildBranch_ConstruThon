@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import HTTPException, status
 from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
 
@@ -60,10 +61,43 @@ class _Consulta:
         return preparada
 
 
+class _CubetaFalsa:
+    """Imita storage.from_(cubeta): anota subidas y borrados en la base falsa."""
+
+    def __init__(self, base: "BaseFalsa", nombre: str):
+        self.base, self.nombre = base, nombre
+
+    def upload(self, path, file, file_options=None):
+        if self.base.error_al_subir:
+            raise self.base.error_al_subir
+        self.base.subidos[f"{self.nombre}/{path}"] = file
+        return SimpleNamespace(path=path)
+
+    def remove(self, paths):
+        self.base.borrados.extend(f"{self.nombre}/{p}" for p in paths)
+        return []
+
+    def create_signed_url(self, path, expires_in, options=None):
+        url = f"https://firmado.test/{self.nombre}/{path}?vence={expires_in}"
+        return {"signedURL": url, "signedUrl": url}
+
+
+class _AlmacenFalso:
+    def __init__(self, base: "BaseFalsa"):
+        self.base = base
+
+    def from_(self, cubeta: str) -> _CubetaFalsa:
+        return _CubetaFalsa(self.base, cubeta)
+
+
 class BaseFalsa:
     def __init__(self, respuestas: dict | None = None):
         self.respuestas = respuestas or {}
         self.llamadas: list[SimpleNamespace] = []
+        self.subidos: dict[str, bytes] = {}
+        self.borrados: list[str] = []
+        self.error_al_subir: Exception | None = None
+        self.storage = _AlmacenFalso(self)
 
     def table(self, tabla: str) -> _Consulta:
         return _Consulta(self, tabla)
@@ -84,20 +118,37 @@ PROYECTO_ID = uuid4()
 
 @pytest.fixture
 def api():
-    """api(base, rol) -> TestClient con sesión iniciada y ese rol en PROYECTO_ID."""
+    """api(base, rol) -> TestClient con sesión iniciada y ese rol en PROYECTO_ID.
 
-    def crear(base: BaseFalsa, rol: Rol | None = Rol.PROPIETARIO, usuario_id: UUID = USUARIO_ID):
+    rol=None simula a alguien que no es miembro (404 en rutas de proyecto, propuesta o revisión).
+    """
+
+    def crear(
+        base: BaseFalsa,
+        rol: Rol | None = Rol.PROPIETARIO,
+        usuario_id: UUID = USUARIO_ID,
+        disciplina: str = "coordinacion",
+    ):
         app.dependency_overrides[get_db] = lambda: base
         app.dependency_overrides[auth.usuario_actual] = lambda: Usuario(
             id=usuario_id, correo="ana@demo.co"
         )
-        app.dependency_overrides[auth.miembro_actual] = lambda: (
+        miembro = (
             None
             if rol is None
             else Miembro(
-                proyecto_id=PROYECTO_ID, usuario_id=usuario_id, rol=rol, disciplina="coordinacion"
+                proyecto_id=PROYECTO_ID, usuario_id=usuario_id, rol=rol, disciplina=disciplina
             )
         )
+
+        def miembro_de_recurso():
+            if miembro is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "No encontrado")
+            return miembro
+
+        app.dependency_overrides[auth.miembro_actual] = lambda: miembro
+        app.dependency_overrides[auth.miembro_de_propuesta] = miembro_de_recurso
+        app.dependency_overrides[auth.miembro_de_revision] = miembro_de_recurso
         return TestClient(app)
 
     yield crear
