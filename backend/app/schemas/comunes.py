@@ -1,9 +1,10 @@
 """Tipos compartidos por varias rutas."""
 
 from enum import StrEnum
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
 
 
 class Rol(StrEnum):
@@ -20,3 +21,7 @@ class Miembro(BaseModel):
     usuario_id: UUID
     rol: Rol
     disciplina: str
+
+Disciplina = Annotated[
+    str, StringConstraints(strip_whitespace=True, to_lower=True, min_length=1, max_length=50)
+]

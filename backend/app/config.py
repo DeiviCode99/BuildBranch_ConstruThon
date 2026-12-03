@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
 
     cors_origenes: str = "http://localhost:5173"
+    frontend_url: str = "http://localhost:5173"  # para armar enlaces de invitación
     max_ifc_mb: int = 50
 
     @property
