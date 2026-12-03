@@ -21,7 +21,7 @@ from app.db import get_db
 from app.main import app
 from app.schemas.comunes import Miembro, Rol
 
-ACCIONES = ("select", "insert", "update", "delete")
+ACCIONES = ("select", "insert", "update", "upsert", "delete")
 
 
 def respuesta(data=None, count=None) -> SimpleNamespace:
