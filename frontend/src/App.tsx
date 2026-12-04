@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import {
   Activity, AlertTriangle, ArrowDown, ArrowRight, Bell, Box, Boxes, Check, ChevronDown,
-  ChevronRight, CircleHelp, FileText, GitBranch, GitCommitHorizontal, GitMerge,
-  GitPullRequest, HardHat, Layers, LogOut, Menu, MessageCircle, MoreHorizontal,
+  ChevronRight, CircleHelp, GitBranch, GitCommitHorizontal, GitMerge,
+  GitPullRequest, HardHat, Layers, LogOut, MessageCircle, MoreHorizontal,
   Plus, Search, Send, Settings2, ShieldCheck, UsersRound, X, type LucideIcon,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import { ApiError, buildBranchApi, type Clash, type Project, type Proposal, type ProjectVersion } from './lib/api'
+import { ClashesView, ProposalView, ProposalsView, VersionsView } from './ProjectViews'
 import { getSupabaseClient, hasSupabaseConfig } from './lib/supabase'
 
 type ViewKey = 'workspace' | 'proposals' | 'clashes' | 'history'
@@ -18,9 +19,9 @@ type ProjectData = {
   accountId: string
   projectId: string
   summary: Project | null
-  proposals: Proposal[]
-  clashes: Clash[]
-  versions: ProjectVersion[]
+  proposals: Proposal[] | null
+  clashes: Clash[] | null
+  versions: ProjectVersion[] | null
   error: string
 }
 
@@ -71,8 +72,7 @@ function App() {
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
   const [showAllSymbols, setShowAllSymbols] = useState(false)
-  const [viewerMode, setViewerMode] = useState<'modelo' | 'diferencias'>('diferencias')
-  const [selectedFloor, setSelectedFloor] = useState('Nivel 02')
+  const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null)
   const [assistantOpen, setAssistantOpen] = useState(true)
 
   const sessionToken = session?.access_token
@@ -179,14 +179,23 @@ function App() {
       setProjectData({
         accountId, projectId,
         summary: summary.status === 'fulfilled' ? summary.value : null,
-        proposals: nextProposals.status === 'fulfilled' ? nextProposals.value : [],
-        clashes: nextClashes.status === 'fulfilled' ? nextClashes.value : [],
-        versions: nextVersions.status === 'fulfilled' ? nextVersions.value : [],
+        proposals: nextProposals.status === 'fulfilled' ? nextProposals.value : null,
+        clashes: nextClashes.status === 'fulfilled' ? nextClashes.value : null,
+        versions: nextVersions.status === 'fulfilled' ? nextVersions.value : null,
         error: failed ? 'No se pudieron cargar todos los datos del proyecto.' : '',
       })
     })
     return () => { alive = false }
   }, [accountId, token, projectId, reload])
+
+  function navigate(view: ViewKey, proposalId: string | null = null) {
+    setActiveView(view)
+    setSelectedProposalId(proposalId)
+  }
+
+  function openProposal(id: string) {
+    navigate('proposals', id)
+  }
 
   function openAuth(mode: AuthMode) {
     setAuthMode(mode)
@@ -260,7 +269,7 @@ function App() {
       setProjectList((current) => current?.accountId === accountId ? {
         ...current, items: [project, ...current.items], selectedId: project.id, error: '',
       } : current)
-      setActiveView('workspace')
+      navigate('workspace')
       setShowProjectForm(false)
     } catch (error) {
       setProjectError(error instanceof Error ? error.message : 'No se pudo crear el proyecto.')
@@ -308,7 +317,7 @@ function App() {
     color: item.estado === 'aprobada' ? 'green' : item.estado === 'rechazada' ? 'muted' : 'orange',
   }))
   const branches = proposals.map((item) => ({
-    name: 'propuesta/' + item.disciplina.toLowerCase().replaceAll(' ', '-'),
+    id: item.id, name: 'propuesta/' + item.disciplina.toLowerCase().replaceAll(' ', '-'),
     detail: item.titulo, kind: 'branch' as SymbolKey,
     status: item.desactualizada ? 'conflict' : item.estado === 'abierta' ? 'review' : item.estado === 'aprobada' ? 'stable' : 'ready',
   }))
@@ -378,7 +387,7 @@ function App() {
         <div className="rail-divider" />
         <nav className="rail-links">
           {activeNav.map(({ key, title, icon: Icon }) => (
-            <button key={key} className={'rail-button ' + (activeView === key ? 'is-active' : '')} title={title} aria-label={title} onClick={() => setActiveView(key)}>
+            <button key={key} className={'rail-button ' + (activeView === key ? 'is-active' : '')} title={title} aria-label={title} onClick={() => navigate(key)}>
               <Icon size={19} strokeWidth={1.8} />{key === 'clashes' && openClashCount > 0 && <span className="rail-alert" />}
             </button>
           ))}
@@ -403,9 +412,9 @@ function App() {
           <div><span className="eyebrow">CONTROL DE VERSIONES</span><h2>Ramas de trabajo</h2></div>
           <button className="icon-button" aria-label="Buscar ramas"><Search size={16} /></button>
         </div>
-        <div className="branch-tree" role="list" aria-label="Variantes del proyecto">
+        <div className="branch-tree" aria-label="Variantes del proyecto">
           {branches.length === 0 ? <div className="sidebar-empty">Este proyecto todavía no tiene propuestas.</div> : branches.map((branch, index) => (
-            <button className={'branch-row ' + (index === 0 ? 'branch-root' : '')} key={branch.name + index} role="listitem" onClick={() => setActiveView(index === 0 ? 'history' : 'proposals')}>
+            <button className={'branch-row ' + (index === 0 ? 'branch-root' : '')} key={branch.id} onClick={() => openProposal(branch.id)}>
               <span className="branch-indent">{index > 0 && <span className="branch-stem" />}</span>
               <SymbolBadge kind={branch.kind} size={15} />
               <span className="branch-copy"><strong>{branch.name}</strong><small>{branch.detail}</small></span><StatusDot status={branch.status} />
@@ -434,7 +443,6 @@ function App() {
       <main className="workspace">
         <header className="topbar">
           <div className="breadcrumbs">
-            <button className="mobile-menu icon-button" aria-label="Abrir menú"><Menu size={19} /></button>
             <span>Workspace</span><ChevronRight size={14} /><strong>{projectName}</strong><span className="crumb-divider" />
             <span className="version-chip"><GitCommitHorizontal size={13} />{currentVersion ? 'v' + currentVersion : 'Sin versión base'}</span>
           </div>
@@ -453,7 +461,7 @@ function App() {
               onChange={(event) => {
                 const selectedId = event.currentTarget.value
                 setProjectList((current) => current ? { ...current, selectedId } : current)
-                setActiveView('workspace')
+                navigate('workspace')
                 setSuccessMessage('')
               }}>
               {!projects.length && <option value="">{loadingProject ? 'Cargando…' : 'Sin proyectos'}</option>}
@@ -470,7 +478,13 @@ function App() {
         {session && authError && <div className="api-error" role="alert">{authError}</div>}
         {successMessage && <div className="success-message" role="status"><Check size={15} />{successMessage}<button aria-label="Cerrar aviso" onClick={() => setSuccessMessage('')}><X size={14} /></button></div>}
 
-        <div className="workspace-body">
+        <nav className="workspace-nav" aria-label="Vistas del proyecto">
+          {activeNav.map(({ key, title, icon: Icon }) => <button key={key}
+            className="workspace-tab" aria-current={activeView === key ? 'page' : undefined}
+            onClick={() => navigate(key)}><Icon size={18} aria-hidden="true" />{title}</button>)}
+        </nav>
+
+        <div className={activeView === 'workspace' ? 'workspace-body' : 'workspace-body workspace-body-records'}>
           <section className="viewer-column">
             <div className="page-heading">
               <div><div className="eyebrow">{activeView === 'workspace' ? 'ESPACIO DE TRABAJO' : activeView === 'proposals' ? 'CONTROL DE CAMBIOS' : activeView === 'clashes' ? 'VALIDACIÓN TÉCNICA' : 'HISTORIAL DEL MODELO'}</div>
@@ -482,63 +496,45 @@ function App() {
               <p className="empty-note">Crea un proyecto para empezar.</p>}
             {activeProject?.descripcion && <p className="project-description">{activeProject.descripcion}</p>}
 
-            <div className="viewer-card">
-              <div className="viewer-topline">
-                <div className="viewer-label"><span className="viewer-live-dot" /> VISOR IFC <span className="viewer-label-separator">/</span> {viewerMode === 'diferencias' ? 'DIFERENCIAS' : 'MODELO BASE'}</div>
-                <div className="viewer-tools"><div className="segmented-control"><button className={viewerMode === 'modelo' ? 'selected' : ''} onClick={() => setViewerMode('modelo')}>Modelo</button><button className={viewerMode === 'diferencias' ? 'selected' : ''} onClick={() => setViewerMode('diferencias')}>Cambios</button></div><button className="icon-button" aria-label="Ajustes del visor"><Settings2 size={16} /></button></div>
-              </div>
-              <div className="viewer-stage">
-                <div className="viewer-grid" />
-                <div className="model-caption"><span>MODELO DE COORDINACIÓN</span><strong>{projectName}</strong></div>
-                <div className="model-status"><StatusDot status="conflict" /> {proposalCount} propuestas · {openClashCount} interferencias</div>
-                <div className="model-empty-state"><Box size={26} /><strong>El modelo real aún no se puede visualizar</strong><span>La API permite subir el IFC; el motor que genera geometría todavía está en construcción.</span></div>
-                <div className="floor-control"><button className="icon-button" aria-label="Piso anterior" onClick={() => setSelectedFloor(selectedFloor === 'Nivel 02' ? 'Nivel 01' : 'Nivel 02')}><ChevronDown size={15} className="floor-up" /></button><div><span className="eyebrow">NIVEL ACTIVO</span><strong>{selectedFloor}</strong></div><button className="icon-button" aria-label="Siguiente piso" onClick={() => setSelectedFloor(selectedFloor === 'Nivel 02' ? 'Nivel 03' : 'Nivel 02')}><ChevronDown size={15} /></button></div>
-                <svg className="bim-model" viewBox="0 0 900 620" role="img" aria-label="Vista axonométrica de edificio BIM con cambios resaltados">
-                  <defs><linearGradient id="floorFill" x1="0" y1="0" x2=".9" y2="1"><stop offset="0" stopColor="#293542" stopOpacity=".55" /><stop offset="1" stopColor="#17212a" stopOpacity=".26" /></linearGradient><filter id="orangeGlow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4" result="blur" /><feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
-                  <g fill="none" stroke="#82909b" strokeOpacity=".42" strokeWidth="1.4">
-                    <path d="M184 150 500 48 716 137 397 246Z" /><path d="M184 150v298l213 119V246M397 246v321M716 137v302L397 567M184 448l318-105 214 96" />
-                    <path d="M184 249 397 365 716 265M184 349l213 116 319-105" /><path d="M245 130v300M306 109v307M368 89v305M430 70v305M492 52v302" />
-                    <path d="M237 130 237 431M554 76v301M607 105v300M660 134v300M214 164 426 278v296M273 145l212 115M332 126l212 115M391 107l212 115M450 88l212 115" />
-                    <path d="M237 180 554 76M291 209 607 105M346 238 660 134M246 481 564 374M308 515 625 410M369 550 684 445" />
-                    <path d="M244 180v299M307 201v313M370 222v305M433 235v312M496 214v330M558 192v309M620 170v296M244 281 558 179M244 380 558 276M307 317 620 214M369 351 684 246" />
-                  </g>
-                  <g fill="url(#floorFill)" stroke="#a6b1ba" strokeOpacity=".55" strokeWidth="1.3"><path d="M184 249 500 145 716 234 397 343Z" /><path d="M184 349 500 245 716 334 397 443Z" /><path d="M184 448 500 343 716 439 397 549Z" /></g>
-                  <g fill="none" stroke="#70808c" strokeOpacity=".55" strokeWidth="3"><path d="M244 180v299M307 201v313M370 222v305M433 235v312M496 214v330M558 192v309M620 170v296M244 281 558 179M244 380 558 276M307 317 620 214M369 351 684 246" /></g>
-                  {viewerMode === 'diferencias' && <g fill="none" stroke="#f59a45" strokeWidth="5" strokeLinejoin="round" filter="url(#orangeGlow)"><path d="M370 222v105l63 35V258l63-20" /><path d="M433 362v-46l63-21v83" /><path d="M308 416 371 438v-86" strokeWidth="7" /><path d="M496 294 559 273" strokeWidth="7" /></g>}
-                  <g transform="translate(494 243)"><path d="M0 0c-10 0-18 8-18 18 0 14 18 34 18 34s18-20 18-34C18 8 10 0 0 0Z" fill="#f59a45" stroke="#ffd09e" strokeWidth="2" /><circle cy="18" r="5" fill="#402515" /></g>
-                  <g transform="translate(371 350)"><path d="M0 0c-10 0-18 8-18 18 0 14 18 34 18 34s18-20 18-34C18 8 10 0 0 0Z" fill="#f59a45" stroke="#ffd09e" strokeWidth="2" /><circle cy="18" r="5" fill="#402515" /></g>
-                  <g transform="translate(558 294)"><path d="M0 0c-10 0-18 8-18 18 0 14 18 34 18 34s18-20 18-34C18 8 10 0 0 0Z" fill="#e46748" stroke="#ffc0a6" strokeWidth="2" /><circle cy="18" r="5" fill="#402515" /></g>
-                </svg>
-                <div className="annotation annotation-one"><span className="annotation-pin">01</span><span>Recorrido de tubería</span><i /></div>
-                <div className="annotation annotation-two"><span className="annotation-pin warning">02</span><span>Interferencia en V-12</span><i /></div>
-                <div className="axis-cube"><span>TOP</span><b>X</b><i>Y</i></div>
-                <div className="viewer-legend"><span><i className="legend-line base" /> Modelo base</span><span><i className="legend-line change" /> Cambio propuesto</span><span><i className="legend-pin" /> Interferencia</span></div>
-                <div className="viewer-controls"><button className="viewer-control-button" aria-label="Buscar elemento"><span className="control-cross">⌖</span></button><button className="viewer-control-button active" aria-label="Capas"><Layers size={16} /></button><button className="viewer-control-button" aria-label="Elementos"><Box size={16} /></button><span className="control-divider" /><button className="viewer-control-button" aria-label="Subir piso" onClick={() => setSelectedFloor('Nivel 03')}><ArrowDown className="arrow-up" size={16} /></button><button className="viewer-control-button" aria-label="Bajar piso" onClick={() => setSelectedFloor('Nivel 01')}><ArrowDown size={16} /></button></div>
-                <div className="viewer-scale"><span>0</span><i /><span>5 m</span></div>
-              </div>
-              <div className="viewer-bottomline"><div className="model-info"><span className="file-pill"><FileText size={14} /> IFC 4</span><span>Modelo federado</span><span className="info-divider" /><span>Actualizado hace 18 min</span></div><button className="text-button" onClick={() => setActiveView('history')}>Ver historial del modelo <ArrowRight size={14} /></button></div>
-            </div>
-
+            {activeProject && activeView === 'workspace' && <section className="model-placeholder" aria-label="Visor IFC">
+              <div className="model-placeholder-icon"><Box size={32} aria-hidden="true" /></div>
+              <h2>Visor IFC en construcción</h2>
+              <p>Puedes consultar las propuestas, interferencias y versiones registradas de este proyecto.</p>
+              <button className="button button-outline" onClick={() => navigate('proposals')}>
+                Ver propuestas <ArrowRight size={17} />
+              </button>
+            </section>}
+            {activeProject && currentData?.proposals && activeView === 'proposals' && (
+              selectedProposalId && proposals.some((item) => item.id === selectedProposalId)
+                ? <ProposalView key={activeProject.id + '/' + selectedProposalId}
+                  proposalId={selectedProposalId} token={token} versions={versions} clashes={clashes}
+                  goBack={() => navigate('proposals')} openProposal={openProposal} />
+                : <ProposalsView proposals={proposals} openProposal={openProposal} />
+            )}
+            {activeProject && currentData?.clashes && activeView === 'clashes' &&
+              <ClashesView clashes={clashes} openProposal={openProposal} />}
+            {activeProject && currentData?.versions && activeView === 'history' &&
+              <VersionsView versions={versions} mainVersionId={activeProject.version_principal_id} />}
           </section>
 
-          <aside className="inspector">
+          {activeView === 'workspace' && <aside className="inspector">
             <div className="inspector-header"><div><span className="eyebrow">REVISIÓN ACTIVA</span><h2>Propuestas y validación</h2></div><button className="icon-button" aria-label="Más opciones de revisión"><MoreHorizontal size={17} /></button></div>
             <div className="inspector-summary"><div className="summary-count"><span className="count-icon proposal"><GitPullRequest size={16} /></span><div><strong>{proposalCount}</strong><span>propuestas abiertas</span></div></div><div className="summary-count"><span className="count-icon conflict"><AlertTriangle size={16} /></span><div><strong>{openClashCount}</strong><span>interferencias</span></div></div></div>
             <div className="inspector-section">
               <div className="section-title-row compact"><div><span className="eyebrow">CAMBIOS PROPUESTOS</span></div><button className="icon-button small" aria-label="Filtrar propuestas"><ArrowDown size={14} /></button></div>
-              <div className="proposal-list">{visibleProposals.slice(0, 3).map((item) => <button className="proposal-row" key={item.id} onClick={() => setActiveView('proposals')}><div className={'proposal-mark ' + item.color}><GitBranch size={16} /></div><div className="proposal-copy"><strong>{item.title}</strong><span>{item.discipline} <i /> #{item.numero}</span></div><span className={'proposal-state ' + item.color}>{item.status}</span></button>)}{visibleProposals.length === 0 && <p className="empty-note">Todavía no hay propuestas para revisar.</p>}</div>
-              <button className="full-width-button" onClick={() => setActiveView('proposals')}>Ver todas las propuestas <ArrowRight size={14} /></button>
+              <div className="proposal-list">{visibleProposals.slice(0, 3).map((item) => <button className="proposal-row" key={item.id} onClick={() => openProposal(item.id)}><div className={'proposal-mark ' + item.color}><GitBranch size={16} /></div><div className="proposal-copy"><strong>{item.title}</strong><span>{item.discipline} <i /> #{item.numero}</span></div><span className={'proposal-state ' + item.color}>{item.status}</span></button>)}{visibleProposals.length === 0 && <p className="empty-note">Todavía no hay propuestas para revisar.</p>}</div>
+              <button className="full-width-button" onClick={() => navigate('proposals')}>Ver todas las propuestas <ArrowRight size={14} /></button>
             </div>
             <div className="inspector-section conflict-section">
               <div className="section-title-row compact"><div><span className="eyebrow">INDICADORES DE VALIDACIÓN</span><h3>Interferencias detectadas</h3></div><span className="warning-count">{openClashCount} abiertas</span></div>
-              <div className="conflict-row"><span className="conflict-severity" /><div><strong>{clashes[0]?.global_id || 'Sin elemento seleccionado'}</strong><span>{clashes[0]?.regla || 'No hay interferencias abiertas'}</span></div><ChevronRight size={16} /></div>
-              <button className="full-width-button" onClick={() => setActiveView('clashes')}>Abrir centro de interferencias <ArrowRight size={14} /></button>
+              <div className="conflict-row"><span className="conflict-severity" /><div><strong>{typeof clashes[0]?.propiedades.elemento === 'string' ? clashes[0].propiedades.elemento : clashes[0]?.global_id || 'Sin elemento seleccionado'}</strong><span>{clashes[0]?.regla || 'No hay interferencias abiertas'}</span></div><ChevronRight size={16} /></div>
+              <button className="full-width-button" onClick={() => navigate('clashes')}>Abrir centro de interferencias <ArrowRight size={14} /></button>
             </div>
             <div className="assistant-section">
               <div className="assistant-heading"><div className="assistant-avatar"><MessageCircle size={16} /></div><div><strong>Asistente BIM</strong><span>Lectura de cambios del proyecto</span></div><button className="icon-button small" aria-label={assistantOpen ? 'Contraer asistente' : 'Expandir asistente'} onClick={() => setAssistantOpen(!assistantOpen)}><ChevronDown size={15} className={assistantOpen ? '' : 'rotate'} /></button></div>
               {assistantOpen && <><div className="assistant-status"><StatusDot status="review" /> Panel preparado · conexión pendiente en la API</div><div className="assistant-message"><span className="assistant-message-icon"><Activity size={14} /></span><p>Cuando se active, podré explicar qué elementos cambiaron y por qué una propuesta entra en conflicto con otra.</p></div><form className="assistant-input" onSubmit={(event) => event.preventDefault()}><input disabled placeholder="Pregunta por un cambio o interferencia" aria-label="Pregunta al asistente" /><button type="submit" disabled aria-label="Enviar pregunta"><Send size={15} /></button></form><span className="assistant-footnote">El asistente no toma decisiones por el coordinador.</span></>}
             </div>
-          </aside>
+          </aside>}
         </div>
       </main>
 

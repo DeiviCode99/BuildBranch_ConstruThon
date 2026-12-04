@@ -18,10 +18,18 @@ export interface Proposal {
   titulo: string
   autor_id: string
   disciplina: string
+  base_version_id: string
   estado: string
   desactualizada: boolean
   creado_en: string
   actualizado_en?: string
+}
+
+export interface ClashRevision {
+  id: string
+  numero: number
+  estado: string
+  propuesta: Pick<Proposal, 'id' | 'numero' | 'titulo'> | null
 }
 
 export interface Clash {
@@ -35,6 +43,8 @@ export interface Clash {
   explicacion?: string | null
   estado: string
   creado_en: string
+  revision_a_detalle?: ClashRevision | null
+  revision_b_detalle?: ClashRevision | null
 }
 
 export interface ProjectVersion {
@@ -64,6 +74,7 @@ export interface Revision {
   numero: number
   estado: string
   mensaje?: string | null
+  error?: string | null
   creado_en: string
 }
 
@@ -147,7 +158,8 @@ export const buildBranchApi = {
       body: form,
     })
   },
-  proposal: (id: string, token: string) => request<ProposalDetail>('/propuestas/' + id, token),
+  proposal: (id: string, token: string, signal?: AbortSignal) =>
+    request<ProposalDetail>('/propuestas/' + id, token, { signal }),
   decideProposal: (id: string, token: string, tipo: 'aprobacion' | 'ajustes' | 'rechazo', comentario?: string) =>
     request<{ decision: { tipo: string }; propuesta: Proposal; version_nueva?: number | null }>('/propuestas/' + id + '/decision', token, {
       method: 'POST',

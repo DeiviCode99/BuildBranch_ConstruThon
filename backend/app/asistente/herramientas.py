@@ -54,41 +54,23 @@ class ConsultasAsistente:
         return [version.model_dump(mode="json", exclude={"aprobada_por"}) for version in versiones]
 
     def listar_choques(self, estado: EstadoChoque | None, limite: int) -> list[dict]:
-        choques = consultas.listar_choques(self._db, self._proyecto_id, estado, limite)
-        if not choques:
-            return []
-
-        ids = {
-            str(revision)
-            for choque in choques
-            for revision in (choque.revision_a, choque.revision_b)
-        }
-        revisiones = (
-            self._db.table("revisiones")
-            .select("id, numero, estado, propuestas(id, numero, titulo, proyecto_id)")
-            .eq("proyecto_id", str(self._proyecto_id))
-            .in_("id", sorted(ids))
-            .execute()
-            .data
-        )
-        por_id = {}
-        for revision in revisiones:
-            propuesta = revision.pop("propuestas")
-            if propuesta and propuesta["proyecto_id"] == str(self._proyecto_id):
-                revision["propuesta"] = {
-                    campo: propuesta[campo] for campo in ("id", "numero", "titulo")
-                }
-            por_id[revision["id"]] = revision
-
-        return [
-            {
-                **choque.model_dump(mode="json"),
-                "titulo": f"Choque en {choque.propiedades.get('elemento') or choque.global_id}",
-                "revision_a": por_id.get(str(choque.revision_a)),
-                "revision_b": por_id.get(str(choque.revision_b)),
-            }
-            for choque in choques
-        ]
+        choques = consultas.choques_con_revisiones(self._db, self._proyecto_id, estado, limite)
+        registros = []
+        for choque in choques:
+            datos = choque.model_dump(
+                mode="json", exclude={"revision_a_detalle", "revision_b_detalle"}
+            )
+            elemento = choque.propiedades.get("elemento") or choque.global_id
+            datos["titulo"] = f"Choque en {elemento}"
+            for campo, revision in (
+                ("revision_a", choque.revision_a_detalle),
+                ("revision_b", choque.revision_b_detalle),
+            ):
+                datos[campo] = (
+                    revision.model_dump(mode="json", exclude_none=True) if revision else None
+                )
+            registros.append(datos)
+        return registros
 
     def consultar_cambios(self, propuesta_id: UUID, limite: int) -> dict | None:
         propuesta = consultas.buscar_propuesta(self._db, self._proyecto_id, propuesta_id)

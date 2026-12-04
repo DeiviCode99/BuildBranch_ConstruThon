@@ -38,6 +38,24 @@ class Choque(BaseModel):
     creado_en: datetime
 
 
+class PropuestaEnChoque(BaseModel):
+    id: UUID
+    numero: int
+    titulo: str
+
+
+class RevisionEnChoque(BaseModel):
+    id: UUID
+    numero: int
+    estado: str
+    propuesta: PropuestaEnChoque | None = None
+
+
+class ChoqueConRevisiones(Choque):
+    revision_a_detalle: RevisionEnChoque | None = None
+    revision_b_detalle: RevisionEnChoque | None = None
+
+
 class PropuestaDetalle(BaseModel):
     propuesta: Propuesta
     revisiones: list[Revision]  # de la más nueva a la más vieja

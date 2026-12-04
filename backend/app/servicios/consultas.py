@@ -1,10 +1,11 @@
 """Consultas de lectura compartidas entre las rutas y el asistente."""
 
+from itertools import batched
 from uuid import UUID
 
 from supabase import Client
 
-from app.schemas.consultas import Cambio, Choque, EstadoChoque, Version
+from app.schemas.consultas import Cambio, Choque, ChoqueConRevisiones, EstadoChoque, Version
 from app.schemas.decisiones import Decision
 from app.schemas.propuestas import EstadoPropuesta, Propuesta, Revision
 
@@ -95,3 +96,40 @@ def listar_cambios(db: Client, revision_id: UUID, limite: int | None = None) -> 
     if limite is not None:
         consulta = consulta.order("id").limit(limite)
     return [Cambio.model_validate(fila) for fila in consulta.execute().data]
+
+
+def choques_con_revisiones(
+    db: Client, proyecto_id: UUID, estado: EstadoChoque | None = None, limite: int | None = None
+) -> list[ChoqueConRevisiones]:
+    choques = listar_choques(db, proyecto_id, estado, limite)
+    proyecto = str(proyecto_id)
+    ids = sorted(
+        {str(revision) for choque in choques for revision in (choque.revision_a, choque.revision_b)}
+    )
+    por_id = {}
+    # PostgREST envía el filtro en la URL. Acotamos su longitud para proyectos grandes.
+    for lote in batched(ids, 100):
+        revisiones = (
+            db.table("revisiones")
+            .select("id, numero, estado, propuestas(id, numero, titulo, proyecto_id)")
+            .eq("proyecto_id", proyecto)
+            .in_("id", list(lote))
+            .execute()
+            .data
+        )
+        for revision in revisiones:
+            propuesta = revision["propuestas"]
+            por_id[revision["id"]] = {
+                **revision,
+                "propuesta": propuesta
+                if propuesta and propuesta["proyecto_id"] == proyecto
+                else None,
+            }
+    return [
+        ChoqueConRevisiones(
+            **choque.model_dump(),
+            revision_a_detalle=por_id.get(str(choque.revision_a)),
+            revision_b_detalle=por_id.get(str(choque.revision_b)),
+        )
+        for choque in choques
+    ]
