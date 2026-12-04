@@ -148,6 +148,15 @@ export const buildBranchApi = {
   project: (id: string, token: string) => request<Project>('/proyectos/' + id, token),
   proposals: (projectId: string, token: string) =>
     request<Proposal[]>('/proyectos/' + projectId + '/propuestas', token),
+  uploadInitialVersion: (projectId: string, token: string, file: File, message: string) => {
+    const form = new FormData()
+    form.set('archivo', file)
+    if (message.trim()) form.set('mensaje', message.trim())
+    return request<Revision>('/proyectos/' + projectId + '/versiones', token, {
+      method: 'POST',
+      body: form,
+    })
+  },
   createProposal: (projectId: string, token: string, title: string, file: File, message: string) => {
     const form = new FormData()
     form.set('titulo', title)

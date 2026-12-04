@@ -14,6 +14,7 @@ type ViewKey = 'workspace' | 'proposals' | 'clashes' | 'history'
 type SymbolKey = 'branch' | 'checkpoint' | 'request' | 'approval' | 'merge' | 'repository' | 'conflict' | 'member'
 
 type AuthMode = 'login' | 'register'
+type UploadMode = 'initial' | 'proposal'
 type ProjectList = { accountId: string; items: Project[]; selectedId: string; error: string }
 type ProjectData = {
   accountId: string
@@ -59,7 +60,7 @@ function App() {
   const [authReady, setAuthReady] = useState(!supabase)
   const [sessionCheck, setSessionCheck] = useState<{ token: string; error: string } | null>(null)
   const [checkAttempt, setCheckAttempt] = useState(0)
-  const [showUpload, setShowUpload] = useState(false)
+  const [uploadMode, setUploadMode] = useState<UploadMode | null>(null)
   const [uploadBusy, setUploadBusy] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [uploadTitle, setUploadTitle] = useState('')
@@ -86,6 +87,9 @@ function App() {
   const currentData = projectData?.accountId === accountId && projectData?.projectId === projectId
     ? projectData : null
   const activeProject = currentData?.summary ?? selectedProject
+  const hasBaseVersion = Boolean(activeProject?.version_principal_id)
+  const canUploadBase = ['propietario', 'coordinador'].includes(activeProject?.mi_rol ?? '')
+  const canUploadProposal = canUploadBase || activeProject?.mi_rol === 'colaborador'
   const proposals = currentData?.proposals ?? []
   const clashes = currentData?.clashes ?? []
   const versions = currentData?.versions ?? []
@@ -110,7 +114,7 @@ function App() {
         setProjectList(null)
         setProjectData(null)
         setShowProjectForm(false)
-        setShowUpload(false)
+        setUploadMode(null)
         setSuccessMessage('')
         if (event === 'SIGNED_OUT') {
           setAuthMode('login')
@@ -278,11 +282,20 @@ function App() {
     }
   }
 
-  async function handleUploadProposal(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  function openUpload(mode: UploadMode) {
     setUploadError('')
-    if (!session || !activeProject) {
-      setUploadError('Inicia sesión y selecciona un proyecto para subir una propuesta.')
+    setUploadTitle('')
+    setUploadMessage('')
+    setSelectedIfc(null)
+    setUploadMode(mode)
+  }
+
+  async function handleUpload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (uploadBusy || !uploadMode) return
+    setUploadError('')
+    if (!token || !activeProject) {
+      setUploadError('Inicia sesión y selecciona un proyecto para subir un IFC.')
       return
     }
     if (!selectedIfc) {
@@ -291,13 +304,17 @@ function App() {
     }
     setUploadBusy(true)
     try {
-      const result = await buildBranchApi.createProposal(activeProject.id, session.access_token, uploadTitle, selectedIfc, uploadMessage)
+      if (uploadMode === 'initial') {
+        await buildBranchApi.uploadInitialVersion(activeProject.id, token, selectedIfc, uploadMessage)
+        setSuccessMessage('Versión inicial v1 registrada. Ya puedes subir propuestas sobre esta base.')
+        navigate('history')
+      } else {
+        const result = await buildBranchApi.createProposal(activeProject.id, token, uploadTitle, selectedIfc, uploadMessage)
+        setSuccessMessage('Propuesta #' + result.propuesta.numero + ' registrada.')
+      }
+      setProjectData(null)
       setReload((value) => value + 1)
-      setSuccessMessage('Propuesta #' + result.propuesta.numero + ' subida. El backend recibió el IFC para procesarlo.')
-      setShowUpload(false)
-      setUploadTitle('')
-      setUploadMessage('')
-      setSelectedIfc(null)
+      setUploadMode(null)
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : 'No se pudo subir el archivo.')
     } finally {
@@ -489,12 +506,22 @@ function App() {
             <div className="page-heading">
               <div><div className="eyebrow">{activeView === 'workspace' ? 'ESPACIO DE TRABAJO' : activeView === 'proposals' ? 'CONTROL DE CAMBIOS' : activeView === 'clashes' ? 'VALIDACIÓN TÉCNICA' : 'HISTORIAL DEL MODELO'}</div>
                 <h1>{activeView === 'workspace' ? 'Modelo y propuestas' : activeView === 'proposals' ? 'Propuestas de cambio' : activeView === 'clashes' ? 'Interferencias detectadas' : 'Versiones del proyecto'}</h1></div>
-              <div className="heading-actions"><button className="button button-outline"><UsersRound size={16} /> Equipo</button><button className="button button-primary" disabled={!activeProject} onClick={() => setShowUpload(true)}><Plus size={16} /> Subir propuesta</button></div>
+              <div className="heading-actions">
+                <button className="button button-outline"><UsersRound size={16} /> Equipo</button>
+                {activeProject && !activeProject.archivado && (hasBaseVersion ? canUploadProposal : canUploadBase) &&
+                  <button className="button button-primary" onClick={() => openUpload(hasBaseVersion ? 'proposal' : 'initial')}>
+                    <Plus size={16} /> {hasBaseVersion ? 'Subir propuesta' : 'Subir versión inicial'}
+                  </button>}
+              </div>
             </div>
             {loadingProject && <div className="loading-strip"><Activity size={15} /> Cargando datos del proyecto…</div>}
             {session && !loadingProject && !dataError && !activeProject &&
               <p className="empty-note">Crea un proyecto para empezar.</p>}
             {activeProject?.descripcion && <p className="project-description">{activeProject.descripcion}</p>}
+            {activeProject && !hasBaseVersion && <p className="records-empty">
+              {canUploadBase ? 'Carga el primer IFC como versión inicial para habilitar las propuestas.'
+                : 'El propietario o un coordinador debe cargar la versión inicial del proyecto.'}
+            </p>}
 
             {activeProject && activeView === 'workspace' && <section className="model-placeholder" aria-label="Visor IFC">
               <div className="model-placeholder-icon"><Box size={32} aria-hidden="true" /></div>
@@ -538,16 +565,22 @@ function App() {
         </div>
       </main>
 
-      {showUpload && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowUpload(false) }}>
-        <form className="auth-modal upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-title" onSubmit={handleUploadProposal}>
-          <div className="auth-modal-header"><div className="auth-mark"><GitPullRequest size={17} /></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={() => setShowUpload(false)}><X size={18} /></button></div>
-          <span className="eyebrow">NUEVA PROPUESTA</span><h2 id="upload-title">Sube un cambio IFC</h2>
-          <p>El archivo se comparará con la versión principal y quedará asociado a tu disciplina.</p>
-          <label>Título de la propuesta<input value={uploadTitle} onChange={(event) => setUploadTitle(event.target.value)} placeholder="Ej. Reubicar bajante sanitaria" maxLength={200} required /></label>
+      {uploadMode && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
+        if (!uploadBusy && event.target === event.currentTarget) setUploadMode(null)
+      }}>
+        <form className="auth-modal upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-title" onSubmit={handleUpload}>
+          <div className="auth-modal-header"><div className="auth-mark"><GitPullRequest size={17} /></div><button type="button" className="icon-button" aria-label="Cerrar" disabled={uploadBusy} onClick={() => setUploadMode(null)}><X size={18} /></button></div>
+          <h2 id="upload-title">{uploadMode === 'initial' ? 'Subir versión inicial' : 'Sube un cambio IFC'}</h2>
+          <p>{uploadMode === 'initial' ? 'Este archivo quedará como versión principal v1 y será la base de las propuestas.'
+            : 'El archivo quedará asociado a la versión principal y a tu disciplina.'}</p>
+          {uploadMode === 'proposal' &&
+            <label>Título de la propuesta<input value={uploadTitle} onChange={(event) => setUploadTitle(event.target.value)} placeholder="Ej. Reubicar bajante sanitaria" maxLength={200} required /></label>}
           <label>Archivo IFC<input type="file" accept=".ifc,application/ifc" onChange={(event) => setSelectedIfc(event.target.files?.[0] || null)} required /></label>
-          <label>Descripción del cambio<input value={uploadMessage} onChange={(event) => setUploadMessage(event.target.value)} placeholder="Qué cambia y por qué" maxLength={2000} /></label>
+          <label>Descripción (opcional)<input value={uploadMessage} onChange={(event) => setUploadMessage(event.target.value)} maxLength={2000} /></label>
           {uploadError && <div className="auth-error" role="alert"><AlertTriangle size={15} />{uploadError}</div>}
-          <button className="button button-primary auth-submit" type="submit" disabled={uploadBusy}>{uploadBusy ? 'Subiendo IFC…' : 'Crear propuesta'} <ArrowRight size={15} /></button>
+          <button className="button button-primary auth-submit" type="submit" disabled={uploadBusy}>
+            {uploadBusy ? 'Subiendo IFC…' : uploadMode === 'initial' ? 'Registrar versión v1' : 'Crear propuesta'} <ArrowRight size={15} />
+          </button>
         </form>
       </div>}
       {showProjectForm && session && <div className="modal-backdrop">
