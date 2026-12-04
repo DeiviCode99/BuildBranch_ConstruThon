@@ -1,7 +1,8 @@
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class PreguntaAsistente(BaseModel):
@@ -18,3 +19,11 @@ class ReferenciaAsistente(BaseModel):
 class RespuestaAsistente(BaseModel):
     respuesta: str
     referencias: list[ReferenciaAsistente]
+
+
+class MensajeAsistente(BaseModel):
+    id: UUID
+    rol: Literal["usuario", "asistente"]
+    texto: str
+    creado_en: datetime
+    referencias: list[ReferenciaAsistente] = Field(default_factory=list)

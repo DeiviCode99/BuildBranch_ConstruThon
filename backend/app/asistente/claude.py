@@ -11,9 +11,10 @@ from app.asistente.protocolo import (
     MAX_RONDAS_HERRAMIENTAS,
     ejecutar,
     registrar_referencias,
+    texto_contexto,
 )
 from app.config import Settings
-from app.schemas.asistente import RespuestaAsistente
+from app.schemas.asistente import MensajeAsistente, RespuestaAsistente
 
 URL_MENSAJES = "https://api.anthropic.com/v1/messages"
 
@@ -23,9 +24,19 @@ class ErrorClaude(Exception):
 
 
 def responder(
-    settings: Settings, consultas: ConsultasAsistente, pregunta: str
+    settings: Settings,
+    consultas: ConsultasAsistente,
+    pregunta: str,
+    historial: list[MensajeAsistente],
 ) -> RespuestaAsistente:
-    mensajes = [{"role": "user", "content": pregunta}]
+    mensajes = [
+        {
+            "role": "user" if mensaje.rol == "usuario" else "assistant",
+            "content": texto_contexto(mensaje),
+        }
+        for mensaje in historial
+    ]
+    mensajes.append({"role": "user", "content": pregunta})
     referencias = {}
     headers = {"x-api-key": settings.llm_api_key, "anthropic-version": "2023-06-01"}
     with httpx.Client(headers=headers, timeout=30) as cliente:

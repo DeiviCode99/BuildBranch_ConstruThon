@@ -9,9 +9,10 @@ from app.asistente.protocolo import (
     MAX_RONDAS_HERRAMIENTAS,
     ejecutar,
     registrar_referencias,
+    texto_contexto,
 )
 from app.config import Settings
-from app.schemas.asistente import RespuestaAsistente
+from app.schemas.asistente import MensajeAsistente, RespuestaAsistente
 
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/"
 DECLARACIONES = [
@@ -33,9 +34,19 @@ class CuotaGemini(ErrorGemini):
 
 
 def responder(
-    settings: Settings, consultas: ConsultasAsistente, pregunta: str
+    settings: Settings,
+    consultas: ConsultasAsistente,
+    pregunta: str,
+    historial: list[MensajeAsistente],
 ) -> RespuestaAsistente:
-    mensajes = [{"role": "user", "parts": [{"text": pregunta}]}]
+    mensajes = [
+        {
+            "role": "user" if mensaje.rol == "usuario" else "model",
+            "parts": [{"text": texto_contexto(mensaje)}],
+        }
+        for mensaje in historial
+    ]
+    mensajes.append({"role": "user", "parts": [{"text": pregunta}]})
     referencias = {}
     url = f"{API_URL}{settings.gemini_model}:generateContent"
     with httpx.Client(headers={"x-goog-api-key": settings.gemini_api_key}, timeout=30) as cliente:
