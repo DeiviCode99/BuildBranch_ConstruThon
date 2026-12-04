@@ -10,8 +10,8 @@ from app.asistente.protocolo import (
     INSTRUCCIONES,
     MAX_RONDAS_HERRAMIENTAS,
     ejecutar,
+    limpiar_texto,
     registrar_referencias,
-    texto_contexto,
 )
 from app.config import Settings
 from app.schemas.asistente import MensajeAsistente, RespuestaAsistente
@@ -32,7 +32,7 @@ def responder(
     mensajes = [
         {
             "role": "user" if mensaje.rol == "usuario" else "assistant",
-            "content": texto_contexto(mensaje),
+            "content": mensaje.texto,
         }
         for mensaje in historial
     ]
@@ -63,9 +63,9 @@ def responder(
                 raise ErrorClaude from error
 
             if motivo == "end_turn":
-                texto = "\n".join(
-                    bloque["text"] for bloque in bloques if bloque["type"] == "text"
-                ).strip()
+                texto = limpiar_texto(
+                    "\n".join(bloque["text"] for bloque in bloques if bloque["type"] == "text")
+                )
                 if texto:
                     return RespuestaAsistente(
                         respuesta=texto, referencias=list(referencias.values())

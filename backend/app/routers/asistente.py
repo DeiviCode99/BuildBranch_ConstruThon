@@ -47,6 +47,10 @@ def preguntar(
         )
     except gemini.CuotaGemini:
         raise HTTPException(429, "Gemini alcanzó su cuota. Intenta más tarde.") from None
+    except gemini.GeminiNoDisponible:
+        raise HTTPException(
+            503, "Gemini está temporalmente ocupado. Vuelve a enviar tu mensaje."
+        ) from None
     except gemini.ErrorGemini:
         raise HTTPException(502, "Gemini no pudo responder en este momento") from None
     except claude.ErrorClaude:

@@ -138,7 +138,7 @@ def test_endpoint_asistente_maneja_error_de_claude(api, monkeypatch):
     assert resultado.json() == {"detail": "Claude no pudo responder en este momento"}
 
 
-def test_gemini_tool_call_preserva_firma_y_devuelve_referencias(api, monkeypatch):
+def test_gemini_reintenta_con_la_misma_firma_y_devuelve_referencias(api, monkeypatch):
     base = BaseFalsa({("propuestas", "select"): respuesta([fila_propuesta()])})
     cliente = api(base, Rol.LECTOR)
     cliente.app.dependency_overrides[get_settings] = lambda: Settings(gemini_api_key="prueba")
@@ -160,14 +160,18 @@ def test_gemini_tool_call_preserva_firma_y_devuelve_referencias(api, monkeypatch
 
     def post(self, url, *, json):
         peticiones.append(deepcopy(json))
+        if len(peticiones) == 2:
+            return httpx.Response(503, request=httpx.Request("POST", url))
         cuerpo = {"candidates": [{"finishReason": "STOP", "content": next(respuestas)}]}
         return httpx.Response(200, json=cuerpo, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(gemini.httpx.Client, "post", post)
+    monkeypatch.setattr(gemini, "sleep", lambda _: None)
     resultado = cliente.request("POST", URL, json={"mensaje": "¿Qué propuestas están abiertas?"})
     assert resultado.status_code == 200
     assert resultado.json()["referencias"][0]["id"] == str(PROPUESTA_ID)
     assert peticiones[1]["contents"][-2] == turno
+    assert peticiones[1] == peticiones[2]
     consulta = peticiones[1]["contents"][-1]["parts"][0]["functionResponse"]
     assert consulta["id"] == "fc_1"
     assert consulta["response"]["output"]["registros"][0]["id"] == str(PROPUESTA_ID)
@@ -188,6 +192,57 @@ def test_gemini_devuelve_error_de_cuota(api, monkeypatch):
     assert base.llamadas_a("mensajes_asistente", "insert") == []
 
 
+def test_gemini_indica_indisponibilidad_si_el_reintento_falla(api, monkeypatch):
+    base = BaseFalsa()
+    cliente = api(base)
+    cliente.app.dependency_overrides[get_settings] = lambda: Settings(gemini_api_key="prueba")
+    intentos = []
+
+    def post(self, url, *, json):
+        intentos.append(url)
+        return httpx.Response(503, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(gemini.httpx.Client, "post", post)
+    monkeypatch.setattr(gemini, "sleep", lambda _: None)
+    resultado = cliente.request("POST", URL, json={"mensaje": "Hola"})
+    assert resultado.status_code == 503
+    assert "Vuelve a enviar" in resultado.json()["detail"]
+    assert len(intentos) == 2
+    assert base.llamadas_a("mensajes_asistente", "insert") == []
+
+
+def test_gemini_verifica_versiones_antes_de_responder_sobre_conflictos(api, monkeypatch):
+    cliente = api(BaseFalsa())
+    cliente.app.dependency_overrides[get_settings] = lambda: Settings(gemini_api_key="prueba")
+    turnos = iter(
+        [
+            {"functionCall": {"name": "consultar_versiones", "args": {}}},
+            {"text": "No hay dos versiones publicadas para comparar."},
+        ]
+    )
+    configuraciones = []
+
+    def post(self, url, *, json):
+        configuraciones.append(json["toolConfig"]["functionCallingConfig"])
+        cuerpo = {
+            "candidates": [
+                {
+                    "finishReason": "STOP",
+                    "content": {"role": "model", "parts": [next(turnos)]},
+                }
+            ]
+        }
+        return httpx.Response(200, json=cuerpo, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(gemini.httpx.Client, "post", post)
+    resultado = cliente.request("POST", URL, json={"mensaje": "¿Hay conflicto entre versiones?"})
+    assert resultado.status_code == 200
+    assert configuraciones == [
+        {"mode": "ANY", "allowedFunctionNames": ["consultar_versiones"]},
+        {"mode": "AUTO"},
+    ]
+
+
 def test_historial_privado_y_contexto_en_pregunta_de_seguimiento(api, monkeypatch):
     usuario = uuid4()
     texto = "¿Cuál es la versión actual?"
@@ -204,7 +259,9 @@ def test_historial_privado_y_contexto_en_pregunta_de_seguimiento(api, monkeypatc
         **pregunta,
         "id": str(uuid4()),
         "rol": "asistente",
-        "texto": "La versión actual es v2.",
+        "texto": (
+            'La versión actual es v2.\nReferencias del turno: [{"tipo":"version","id":"demo"}]'
+        ),
         "herramientas": {"referencias": [referencia]},
     }
     base = BaseFalsa({("mensajes_asistente", "select"): respuesta([anterior, pregunta])})
@@ -214,6 +271,7 @@ def test_historial_privado_y_contexto_en_pregunta_de_seguimiento(api, monkeypatc
     historial = cliente.get(URL).json()
     assert [mensaje["rol"] for mensaje in historial] == ["usuario", "asistente"]
     assert historial[-1]["referencias"] == [referencia]
+    assert historial[-1]["texto"] == "La versión actual es v2."
     assert ("eq", ("proyecto_id", str(PROYECTO_ID))) in filtros(base, "mensajes_asistente")
     assert ("eq", ("usuario_id", str(usuario))) in filtros(base, "mensajes_asistente")
 
@@ -221,7 +279,7 @@ def test_historial_privado_y_contexto_en_pregunta_de_seguimiento(api, monkeypatc
         anterior_usuario, anterior_modelo, actual = json["contents"]
         assert anterior_usuario["parts"][0]["text"] == texto
         assert anterior_modelo["role"] == "model"
-        assert referencia["id"] in anterior_modelo["parts"][0]["text"]
+        assert anterior_modelo["parts"][0]["text"] == "La versión actual es v2."
         assert actual["parts"][0]["text"] == "¿Y cuál era su número?"
         return httpx.Response(
             200,

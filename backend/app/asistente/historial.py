@@ -2,6 +2,7 @@
 
 from supabase import Client
 
+from app.asistente.protocolo import limpiar_texto
 from app.schemas.asistente import MensajeAsistente, RespuestaAsistente
 from app.schemas.comunes import Miembro
 
@@ -26,7 +27,10 @@ def leer_historial(db: Client, miembro: Miembro, limite: int) -> list[MensajeAsi
         # Las filas anteriores pueden tener metadatos de herramientas en este campo.
         metadatos = fila["herramientas"]
         referencias = metadatos.get("referencias", []) if isinstance(metadatos, dict) else []
-        mensajes.append(MensajeAsistente(**fila, referencias=referencias))
+        mensaje = MensajeAsistente(**fila, referencias=referencias)
+        if mensaje.rol == "asistente":
+            mensaje.texto = limpiar_texto(mensaje.texto)
+        mensajes.append(mensaje)
     return mensajes
 
 
