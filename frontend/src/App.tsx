@@ -539,9 +539,9 @@ function App() {
       </main>
 
       {showUpload && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowUpload(false) }}>
-        <form className="auth-modal upload-modal" onSubmit={handleUploadProposal}>
+        <form className="auth-modal upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-title" onSubmit={handleUploadProposal}>
           <div className="auth-modal-header"><div className="auth-mark"><GitPullRequest size={17} /></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={() => setShowUpload(false)}><X size={18} /></button></div>
-          <span className="eyebrow">NUEVA PROPUESTA</span><h2>Sube un cambio IFC</h2>
+          <span className="eyebrow">NUEVA PROPUESTA</span><h2 id="upload-title">Sube un cambio IFC</h2>
           <p>El archivo se comparará con la versión principal y quedará asociado a tu disciplina.</p>
           <label>Título de la propuesta<input value={uploadTitle} onChange={(event) => setUploadTitle(event.target.value)} placeholder="Ej. Reubicar bajante sanitaria" maxLength={200} required /></label>
           <label>Archivo IFC<input type="file" accept=".ifc,application/ifc" onChange={(event) => setSelectedIfc(event.target.files?.[0] || null)} required /></label>
