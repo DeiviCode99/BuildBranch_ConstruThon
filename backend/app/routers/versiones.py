@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.db import Db
 from app.schemas.consultas import ModeloRevision, Version
 from app.schemas.propuestas import Mensaje, Revision
+from app.servicios import consultas
 from app.servicios.archivos import CUBETA, guardar_revision, leer_ifc
 from app.servicios.bd import llamar_funcion
 from app.servicios.procesamiento import procesar_en_segundo_plano
@@ -56,14 +57,7 @@ def subir_version_inicial(
 
 @router.get("/proyectos/{proyecto_id}/versiones", response_model=list[Version])
 def historial_de_versiones(proyecto_id: UUID, miembro: EsMiembro, db: Db) -> list[Version]:
-    return (
-        db.table("versiones")
-        .select("id, numero, revision_id, aprobada_por, aprobada_en")
-        .eq("proyecto_id", str(proyecto_id))
-        .order("numero", desc=True)
-        .execute()
-        .data
-    )
+    return consultas.consultar_versiones(db, miembro.proyecto_id)
 
 
 @router.get("/revisiones/{revision_id}/modelo", response_model=ModeloRevision)

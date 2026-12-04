@@ -1,0 +1,81 @@
+"""Consultas de lectura compartidas entre las rutas y el asistente."""
+
+from uuid import UUID
+
+from supabase import Client
+
+from app.schemas.consultas import Version
+from app.schemas.decisiones import Decision
+from app.schemas.propuestas import EstadoPropuesta, Propuesta, Revision
+
+
+def listar_propuestas(
+    db: Client,
+    proyecto_id: UUID,
+    estado: EstadoPropuesta | None = None,
+    disciplina: str | None = None,
+) -> list[Propuesta]:
+    consulta = db.table("propuestas").select("*").eq("proyecto_id", str(proyecto_id))
+    if estado:
+        consulta = consulta.eq("estado", estado)
+    if disciplina:
+        consulta = consulta.eq("disciplina", disciplina.strip().lower())
+    filas = consulta.order("numero", desc=True).execute().data
+    return [Propuesta.model_validate(fila) for fila in filas]
+
+
+
+def buscar_propuesta(db: Client, proyecto_id: UUID, propuesta_id: UUID) -> Propuesta | None:
+    filas = (
+        db.table("propuestas")
+        .select("*")
+        .eq("proyecto_id", str(proyecto_id))
+        .eq("id", str(propuesta_id))
+        .limit(1)
+        .execute()
+        .data
+    )
+    return Propuesta.model_validate(filas[0]) if filas else None
+
+
+def listar_revisiones(
+    db: Client, proyecto_id: UUID, propuesta_id: UUID, limite: int | None = None
+) -> list[Revision]:
+    consulta = (
+        db.table("revisiones")
+        .select("*")
+        .eq("proyecto_id", str(proyecto_id))
+        .eq("propuesta_id", str(propuesta_id))
+        .order("numero", desc=True)
+    )
+    if limite is not None:
+        consulta = consulta.limit(limite)
+    return [Revision.model_validate(fila) for fila in consulta.execute().data]
+
+
+def listar_decisiones(
+    db: Client, propuesta_id: UUID, limite: int | None = None
+) -> list[Decision]:
+    """La propuesta debe haberse verificado en el proyecto antes de consultar sus decisiones."""
+    consulta = (
+        db.table("decisiones")
+        .select("*")
+        .eq("propuesta_id", str(propuesta_id))
+        .order("fecha", desc=True)
+    )
+    if limite is not None:
+        consulta = consulta.limit(limite)
+    return [Decision.model_validate(fila) for fila in consulta.execute().data]
+
+
+def consultar_versiones(db: Client, proyecto_id: UUID) -> list[Version]:
+    filas = (
+        db.table("versiones")
+        .select("id, numero, revision_id, aprobada_por, aprobada_en")
+        .eq("proyecto_id", str(proyecto_id))
+        .order("numero", desc=True)
+        .execute()
+        .data
+    )
+
+    return [Version.model_validate(fila) for fila in filas]
