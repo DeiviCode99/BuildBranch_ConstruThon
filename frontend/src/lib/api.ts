@@ -1,0 +1,164 @@
+export interface Project {
+  id: string
+  nombre: string
+  descripcion?: string | null
+  version_principal_id?: string | null
+  archivado?: boolean
+  mi_rol?: string
+  mi_disciplina?: string
+  propuestas_abiertas?: number
+  choques_abiertos?: number
+  creado_en?: string
+}
+
+export interface Proposal {
+  id: string
+  proyecto_id: string
+  numero: number
+  titulo: string
+  autor_id: string
+  disciplina: string
+  estado: string
+  desactualizada: boolean
+  creado_en: string
+  actualizado_en?: string
+}
+
+export interface Clash {
+  id: string
+  revision_a: string
+  revision_b: string
+  global_id: string
+  severidad: string
+  regla: string
+  propiedades: Record<string, unknown>
+  explicacion?: string | null
+  estado: string
+  creado_en: string
+}
+
+export interface ProjectVersion {
+  id: string
+  numero: number
+  revision_id: string
+  aprobada_por?: string | null
+  aprobada_en: string
+}
+
+export interface ProposalCreated {
+  propuesta: Proposal
+  revision: {
+    id: string
+    proyecto_id: string
+    propuesta_id?: string | null
+    numero: number
+    estado: string
+    creado_en: string
+  }
+}
+
+export interface Revision {
+  id: string
+  proyecto_id: string
+  propuesta_id?: string | null
+  numero: number
+  estado: string
+  mensaje?: string | null
+  creado_en: string
+}
+
+export interface ProposalDetail {
+  propuesta: Proposal
+  revisiones: Revision[]
+  cambios: { global_id: string; tipo: string; propiedades: Record<string, unknown> }[]
+  choques: Clash[]
+  decisiones: { id: string; tipo: string; comentario?: string | null; fecha: string }[]
+}
+
+export interface ProjectComment {
+  id: string
+  propuesta_id?: string | null
+  global_id?: string | null
+  autor_id: string
+  texto: string
+  creado_en: string
+}
+
+export interface Notice {
+  id: string
+  proyecto_id?: string | null
+  tipo: string
+  titulo: string
+  texto?: string | null
+  enlace?: string | null
+  leido: boolean
+  creado_en: string
+}
+
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '')
+
+async function request<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers)
+  headers.set('Accept', 'application/json')
+  if (token) headers.set('Authorization', 'Bearer ' + token)
+
+  const response = await fetch(API_URL + path, { ...init, headers })
+  if (!response.ok) {
+    let detail = response.statusText
+    try {
+      const body = await response.json() as { detail?: string | { msg?: string }[] }
+      if (typeof body.detail === 'string') detail = body.detail
+      if (Array.isArray(body.detail)) detail = body.detail.map((item) => item.msg || 'Dato inválido').join(', ')
+    } catch {
+      // Keep the HTTP status text when the response is not JSON.
+    }
+    throw new Error(detail || 'Error de conexión con BuildBranch')
+  }
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}
+
+export const buildBranchApi = {
+  health: () => request<{ estado: string }>('/health'),
+  me: (token: string) => request<{ id: string; correo?: string | null }>('/yo', token),
+  projects: (token: string) => request<Project[]>('/proyectos', token),
+  project: (id: string, token: string) => request<Project>('/proyectos/' + id, token),
+  proposals: (projectId: string, token: string) =>
+    request<Proposal[]>('/proyectos/' + projectId + '/propuestas', token),
+  createProposal: (projectId: string, token: string, title: string, file: File, message: string) => {
+    const form = new FormData()
+    form.set('titulo', title)
+    form.set('archivo', file)
+    if (message.trim()) form.set('mensaje', message.trim())
+    return request<ProposalCreated>('/proyectos/' + projectId + '/propuestas', token, {
+      method: 'POST',
+      body: form,
+    })
+  },
+  proposal: (id: string, token: string) => request<ProposalDetail>('/propuestas/' + id, token),
+  decideProposal: (id: string, token: string, tipo: 'aprobacion' | 'ajustes' | 'rechazo', comentario?: string) =>
+    request<{ decision: { tipo: string }; propuesta: Proposal; version_nueva?: number | null }>('/propuestas/' + id + '/decision', token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo, comentario: comentario || null }),
+    }),
+  clashes: (projectId: string, token: string) =>
+    request<Clash[]>('/proyectos/' + projectId + '/choques', token),
+  versions: (projectId: string, token: string) =>
+    request<ProjectVersion[]>('/proyectos/' + projectId + '/versiones', token),
+  comments: (projectId: string, token: string, proposalId: string) =>
+    request<ProjectComment[]>('/proyectos/' + projectId + '/comentarios?propuesta_id=' + encodeURIComponent(proposalId), token),
+  createComment: (projectId: string, token: string, proposalId: string, texto: string) =>
+    request<ProjectComment>('/proyectos/' + projectId + '/comentarios', token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ propuesta_id: proposalId, texto }),
+    }),
+  notices: (token: string) => request<Notice[]>('/avisos', token),
+  markNoticesRead: (token: string, ids?: string[]) =>
+    request<{ marcados: number }>('/avisos/leer', token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(ids?.length ? { ids } : {}),
+    }),
+}
