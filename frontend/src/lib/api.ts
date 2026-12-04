@@ -97,6 +97,12 @@ export interface Notice {
 
 const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '')
 
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message)
+  }
+}
+
 async function request<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
@@ -112,7 +118,7 @@ async function request<T>(path: string, token?: string, init: RequestInit = {}):
     } catch {
       // Keep the HTTP status text when the response is not JSON.
     }
-    throw new Error(detail || 'Error de conexión con BuildBranch')
+    throw new ApiError(response.status, detail || 'Error de conexión con BuildBranch')
   }
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>

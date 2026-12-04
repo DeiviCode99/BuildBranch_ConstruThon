@@ -6,7 +6,7 @@ import {
   Plus, Search, Send, Settings2, ShieldCheck, UsersRound, X, type LucideIcon,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
-import { buildBranchApi, type Clash, type Project, type Proposal, type ProjectVersion } from './lib/api'
+import { ApiError, buildBranchApi, type Clash, type Project, type Proposal, type ProjectVersion } from './lib/api'
 import { getSupabaseClient, hasSupabaseConfig } from './lib/supabase'
 
 type ViewKey = 'workspace' | 'proposals' | 'clashes' | 'history'
@@ -35,18 +35,6 @@ const symbolLabels: { key: SymbolKey; title: string }[] = [
   { key: 'merge', title: 'Ensamble' }, { key: 'repository', title: 'Proyecto' },
   { key: 'conflict', title: 'Interferencia' }, { key: 'member', title: 'Colaborador' },
 ]
-const demoProposals = [
-  { id: 'p-1', numero: 12, title: 'Reubicar bajante sanitaria', discipline: 'Instalaciones', status: 'En revisión', color: 'orange' },
-  { id: 'p-2', numero: 11, title: 'Refuerzo de viga V-12', discipline: 'Estructuras', status: 'Lista para integrar', color: 'blue' },
-  { id: 'p-3', numero: 10, title: 'Ajuste de sala de reuniones', discipline: 'Arquitectura', status: 'Actualizada', color: 'green' },
-]
-const demoBranches = [
-  { name: 'principal', detail: 'Versión aprobada · v3', kind: 'repository' as SymbolKey, status: 'stable' },
-  { name: 'propuesta/estructuras', detail: 'Refuerzo de viga V-12', kind: 'branch' as SymbolKey, status: 'ready' },
-  { name: 'propuesta/instalaciones', detail: 'Bajante sanitaria', kind: 'branch' as SymbolKey, status: 'conflict' },
-  { name: 'propuesta/arquitectura', detail: 'Sala de reuniones', kind: 'branch' as SymbolKey, status: 'review' },
-]
-
 function SymbolBadge({ kind, size = 16 }: { kind: SymbolKey; size?: number }) {
   const Icon = symbolIcons[kind]
   return <span className={'symbol-badge symbol-' + kind}><Icon size={size} strokeWidth={1.8} aria-hidden="true" /></span>
@@ -66,7 +54,10 @@ function App() {
   const [projectBusy, setProjectBusy] = useState(false)
   const [projectError, setProjectError] = useState('')
   const [activeView, setActiveView] = useState<ViewKey>('workspace')
-  const [authMode, setAuthMode] = useState<AuthMode | null>(null)
+  const [authMode, setAuthMode] = useState<AuthMode>('login')
+  const [authReady, setAuthReady] = useState(!supabase)
+  const [sessionCheck, setSessionCheck] = useState<{ token: string; error: string } | null>(null)
+  const [checkAttempt, setCheckAttempt] = useState(0)
   const [showUpload, setShowUpload] = useState(false)
   const [uploadBusy, setUploadBusy] = useState(false)
   const [uploadError, setUploadError] = useState('')
@@ -84,7 +75,9 @@ function App() {
   const [selectedFloor, setSelectedFloor] = useState('Nivel 02')
   const [assistantOpen, setAssistantOpen] = useState(true)
 
-  const token = session?.access_token
+  const sessionToken = session?.access_token
+  const checkedSession = sessionCheck?.token === sessionToken ? sessionCheck : null
+  const token = checkedSession && !checkedSession.error ? sessionToken : undefined
   const accountId = session?.user.id
   const currentList = accountId && projectList?.accountId === accountId ? projectList : null
   const projects = currentList?.items ?? []
@@ -109,18 +102,47 @@ function App() {
 
   useEffect(() => {
     if (!supabase) return
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, currentSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, currentSession) => {
+      setAuthReady(true)
       setSession(currentSession)
       if (!currentSession) {
+        setSessionCheck(null)
         setProjectList(null)
         setProjectData(null)
         setShowProjectForm(false)
         setShowUpload(false)
         setSuccessMessage('')
+        if (event === 'SIGNED_OUT') {
+          setAuthMode('login')
+          setAuthNotice('')
+          setAuthPassword('')
+        }
       }
     })
     return () => listener.subscription.unsubscribe()
   }, [supabase])
+
+  useEffect(() => {
+    if (!sessionToken) return
+    let alive = true
+    buildBranchApi.me(sessionToken).then(() => {
+      if (alive) setSessionCheck({ token: sessionToken, error: '' })
+    }).catch((error: unknown) => {
+      if (!alive) return
+      if (error instanceof ApiError && error.status === 401) {
+        setSession(null)
+        setAuthMode('login')
+        setAuthError('La sesión venció. Inicia sesión de nuevo.')
+        void supabase?.auth.signOut({ scope: 'local' })
+        return
+      }
+      setSessionCheck({
+        token: sessionToken,
+        error: 'No pudimos verificar tu sesión. Comprueba la conexión e inténtalo de nuevo.',
+      })
+    })
+    return () => { alive = false }
+  }, [sessionToken, supabase, checkAttempt])
 
   useEffect(() => {
     if (!token || !accountId) return
@@ -206,7 +228,7 @@ function App() {
         setAuthMode('login')
         setAuthNotice('Revisa tu correo para confirmar la cuenta y luego inicia sesión.')
       } else {
-        setAuthMode(null)
+        setAuthMode('login')
       }
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : 'No se pudo conectar con Supabase.')
@@ -273,20 +295,19 @@ function App() {
       setUploadBusy(false)
     }
   }
-  const isPreview = !session
-  const projectName = isPreview ? 'Edificio Demo' : activeProject?.nombre ?? 'Sin proyecto seleccionado'
-  const proposalCount = isPreview ? 3 : activeProject?.propuestas_abiertas
+  const projectName = activeProject?.nombre ?? 'Sin proyecto seleccionado'
+  const proposalCount = activeProject?.propuestas_abiertas
     ?? proposals.filter((item) => ['abierta', 'ajustes'].includes(item.estado)).length
-  const openClashCount = isPreview ? 2 : activeProject?.choques_abiertos
+  const openClashCount = activeProject?.choques_abiertos
     ?? clashes.filter((item) => item.estado === 'abierto').length
-  const currentVersion = isPreview ? 3 : versions.find((item) =>
+  const currentVersion = versions.find((item) =>
     item.id === activeProject?.version_principal_id)?.numero
-  const visibleProposals = isPreview ? demoProposals : proposals.map((item) => ({
+  const visibleProposals = proposals.map((item) => ({
     id: item.id, numero: item.numero, title: item.titulo, discipline: item.disciplina,
     status: item.desactualizada ? 'Base desactualizada' : item.estado,
     color: item.estado === 'aprobada' ? 'green' : item.estado === 'rechazada' ? 'muted' : 'orange',
   }))
-  const branches = isPreview ? demoBranches : proposals.map((item) => ({
+  const branches = proposals.map((item) => ({
     name: 'propuesta/' + item.disciplina.toLowerCase().replaceAll(' ', '-'),
     detail: item.titulo, kind: 'branch' as SymbolKey,
     status: item.desactualizada ? 'conflict' : item.estado === 'abierta' ? 'review' : item.estado === 'aprobada' ? 'stable' : 'ready',
@@ -297,6 +318,58 @@ function App() {
     { key: 'clashes', title: 'Interferencias', icon: AlertTriangle },
     { key: 'history', title: 'Versiones', icon: GitCommitHorizontal },
   ]
+
+  if (!token || !session) {
+    const registering = authMode === 'register'
+    return (
+      <main className="access-page">
+        <div className="access-layout">
+          <section className="access-brand" aria-label="BuildBranch">
+            <span className="access-logo" aria-hidden="true"><span className="brand-cube"><i /><i /><i /></span></span>
+            <strong>BuildBranch</strong>
+            <p>Colaboración y control de versiones para proyectos BIM.</p>
+          </section>
+          <section className="access-panel" aria-labelledby="auth-title">
+            {!authReady || session ? <>
+              <h1 id="auth-title">Verificando sesión</h1>
+              {checkedSession?.error ? <>
+                <p className="auth-error" role="alert">{checkedSession.error}</p>
+                <button className="button button-primary" onClick={() => {
+                  setSessionCheck(null)
+                  setCheckAttempt((value) => value + 1)
+                }}>Reintentar</button>
+                <button className="access-switch" onClick={handleSignOut}>Cerrar sesión</button>
+              </> : <p role="status">Estamos comprobando el acceso a BuildBranch.</p>}
+              {authError && <p className="auth-error" role="alert">{authError}</p>}
+            </> : <>
+              <h1 id="auth-title">{registering ? 'Crear cuenta' : 'Iniciar sesión'}</h1>
+              {authNotice && <p className="auth-notice" role="status">{authNotice}</p>}
+              <form className="access-form" onSubmit={handleAuth} aria-labelledby="auth-title">
+                <label htmlFor="auth-email">Correo electrónico
+                  <input id="auth-email" type="email" autoComplete="email" value={authEmail}
+                    onChange={(event) => setAuthEmail(event.target.value)} required />
+                </label>
+                <label htmlFor="auth-password">Contraseña
+                  <input id="auth-password" type="password" autoComplete={registering ? 'new-password' : 'current-password'}
+                    minLength={registering ? 6 : undefined} value={authPassword}
+                    onChange={(event) => setAuthPassword(event.target.value)} required />
+                </label>
+                {authError && <div className="auth-error" role="alert"><AlertTriangle size={18} />{authError}</div>}
+                <button className="button button-primary" type="submit" disabled={authBusy}>
+                  {authBusy ? 'Conectando…' : registering ? 'Crear cuenta' : 'Iniciar sesión'} <ArrowRight size={18} />
+                </button>
+              </form>
+              <button className="access-switch" type="button" disabled={authBusy}
+                onClick={() => openAuth(registering ? 'login' : 'register')}>
+                {registering ? 'Ya tengo una cuenta' : 'Registrarse'}
+              </button>
+              {!hasSupabaseConfig() && <p className="auth-error">Falta configurar la conexión con Supabase.</p>}
+            </>}
+          </section>
+        </div>
+      </main>
+    )
+  }
 
   return (
     <div className="app-shell">
@@ -331,7 +404,7 @@ function App() {
           <button className="icon-button" aria-label="Buscar ramas"><Search size={16} /></button>
         </div>
         <div className="branch-tree" role="list" aria-label="Variantes del proyecto">
-          {branches.length === 0 && !isPreview ? <div className="sidebar-empty">Este proyecto todavía no tiene propuestas.</div> : branches.map((branch, index) => (
+          {branches.length === 0 ? <div className="sidebar-empty">Este proyecto todavía no tiene propuestas.</div> : branches.map((branch, index) => (
             <button className={'branch-row ' + (index === 0 ? 'branch-root' : '')} key={branch.name + index} role="listitem" onClick={() => setActiveView(index === 0 ? 'history' : 'proposals')}>
               <span className="branch-indent">{index > 0 && <span className="branch-stem" />}</span>
               <SymbolBadge kind={branch.kind} size={15} />
@@ -366,16 +439,14 @@ function App() {
             <span className="version-chip"><GitCommitHorizontal size={13} />{currentVersion ? 'v' + currentVersion : 'Sin versión base'}</span>
           </div>
           <div className="top-actions">
-            {isPreview ? <span className="preview-chip"><span /> VISTA PREVIA</span> : <span className="connected-chip"><Check size={13} /> CONECTADO</span>}
+            <span className="connected-chip"><Check size={13} /> CONECTADO</span>
             <button className="icon-button notification-button" aria-label="Avisos"><Bell size={18} /><i /></button>
-            {session ? <button className="user-menu" onClick={handleSignOut} title="Cerrar sesión"><span className="user-avatar">{session.user.email?.slice(0, 1).toUpperCase() || 'U'}</span><span className="user-email">{session.user.email}</span><LogOut size={14} /></button>
-              : <>
-                <button className="button button-outline button-small" onClick={() => openAuth('login')}>Iniciar sesión</button>
-                <button className="button button-primary button-small" onClick={() => openAuth('register')}>Registrarse</button>
-              </>}
+            <button className="user-menu" onClick={handleSignOut} title="Cerrar sesión" aria-label="Cerrar sesión">
+              <span className="user-avatar">{session.user.email?.slice(0, 1).toUpperCase() || 'U'}</span>
+              <span className="user-email">{session.user.email}</span><LogOut size={14} />
+            </button>
           </div>
         </header>
-        {isPreview && <div className="preview-notice"><span className="preview-notice-icon"><Check size={13} /></span><span><strong>Vista de diseño con datos de ejemplo.</strong> Inicia sesión para cargar proyectos reales.</span></div>}
         {session && <section className="project-toolbar" aria-label="Gestión del proyecto">
           <label className="project-select-label" htmlFor="active-project">Proyecto activo
             <select id="active-project" value={projectId ?? ''} disabled={!projects.length || projectBusy}
@@ -404,7 +475,7 @@ function App() {
             <div className="page-heading">
               <div><div className="eyebrow">{activeView === 'workspace' ? 'ESPACIO DE TRABAJO' : activeView === 'proposals' ? 'CONTROL DE CAMBIOS' : activeView === 'clashes' ? 'VALIDACIÓN TÉCNICA' : 'HISTORIAL DEL MODELO'}</div>
                 <h1>{activeView === 'workspace' ? 'Modelo y propuestas' : activeView === 'proposals' ? 'Propuestas de cambio' : activeView === 'clashes' ? 'Interferencias detectadas' : 'Versiones del proyecto'}</h1></div>
-              <div className="heading-actions"><button className="button button-outline"><UsersRound size={16} /> Equipo</button><button className="button button-primary" disabled={Boolean(session && !activeProject)} onClick={() => session ? setShowUpload(true) : openAuth('login')}><Plus size={16} /> Subir propuesta</button></div>
+              <div className="heading-actions"><button className="button button-outline"><UsersRound size={16} /> Equipo</button><button className="button button-primary" disabled={!activeProject} onClick={() => setShowUpload(true)}><Plus size={16} /> Subir propuesta</button></div>
             </div>
             {loadingProject && <div className="loading-strip"><Activity size={15} /> Cargando datos del proyecto…</div>}
             {session && !loadingProject && !dataError && !activeProject &&
@@ -419,8 +490,8 @@ function App() {
               <div className="viewer-stage">
                 <div className="viewer-grid" />
                 <div className="model-caption"><span>MODELO DE COORDINACIÓN</span><strong>{projectName}</strong></div>
-                <div className="model-status"><StatusDot status="conflict" /> {isPreview ? '3 propuestas · 2 interferencias' : proposalCount + ' propuestas · ' + openClashCount + ' interferencias'}</div>
-                {!isPreview && <div className="model-empty-state"><Box size={26} /><strong>El modelo real aún no se puede visualizar</strong><span>La API permite subir el IFC; el motor que genera geometría todavía está en construcción.</span></div>}
+                <div className="model-status"><StatusDot status="conflict" /> {proposalCount} propuestas · {openClashCount} interferencias</div>
+                <div className="model-empty-state"><Box size={26} /><strong>El modelo real aún no se puede visualizar</strong><span>La API permite subir el IFC; el motor que genera geometría todavía está en construcción.</span></div>
                 <div className="floor-control"><button className="icon-button" aria-label="Piso anterior" onClick={() => setSelectedFloor(selectedFloor === 'Nivel 02' ? 'Nivel 01' : 'Nivel 02')}><ChevronDown size={15} className="floor-up" /></button><div><span className="eyebrow">NIVEL ACTIVO</span><strong>{selectedFloor}</strong></div><button className="icon-button" aria-label="Siguiente piso" onClick={() => setSelectedFloor(selectedFloor === 'Nivel 02' ? 'Nivel 03' : 'Nivel 02')}><ChevronDown size={15} /></button></div>
                 <svg className="bim-model" viewBox="0 0 900 620" role="img" aria-label="Vista axonométrica de edificio BIM con cambios resaltados">
                   <defs><linearGradient id="floorFill" x1="0" y1="0" x2=".9" y2="1"><stop offset="0" stopColor="#293542" stopOpacity=".55" /><stop offset="1" stopColor="#17212a" stopOpacity=".26" /></linearGradient><filter id="orangeGlow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4" result="blur" /><feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
@@ -448,16 +519,6 @@ function App() {
               <div className="viewer-bottomline"><div className="model-info"><span className="file-pill"><FileText size={14} /> IFC 4</span><span>Modelo federado</span><span className="info-divider" /><span>Actualizado hace 18 min</span></div><button className="text-button" onClick={() => setActiveView('history')}>Ver historial del modelo <ArrowRight size={14} /></button></div>
             </div>
 
-        {isPreview && <div className="bottom-grid">
-              <section className="summary-card">
-                <div className="section-title-row"><div><span className="eyebrow">ACTIVIDAD RECIENTE</span><h2>Últimos movimientos</h2></div><button className="text-button" onClick={() => setActiveView('history')}>Ver historial <ArrowRight size={14} /></button></div>
-                <div className="activity-list"><div className="activity-item"><span className="activity-icon orange"><GitPullRequest size={16} /></span><div><strong>Instalaciones subió una propuesta</strong><span>Recorrido sanitario en nivel 02</span></div><time>hace 12 min</time></div><div className="activity-item"><span className="activity-icon blue"><GitCommitHorizontal size={16} /></span><div><strong>Se creó un nuevo hito de revisión</strong><span>Versión principal v{currentVersion || 1}</span></div><time>hace 1 h</time></div></div>
-              </section>
-              <section className="summary-card">
-                <div className="section-title-row"><div><span className="eyebrow">EQUIPO DEL PROYECTO</span><h2>Disciplinas activas</h2></div><button className="icon-button" aria-label="Ver equipo"><UsersRound size={17} /></button></div>
-                <div className="discipline-list"><span className="discipline-chip"><i className="discipline-dot architecture" /> Arquitectura <b>03</b></span><span className="discipline-chip"><i className="discipline-dot structure" /> Estructuras <b>02</b></span><span className="discipline-chip"><i className="discipline-dot installs" /> Instalaciones <b>04</b></span></div>
-              </section>
-            </div>}
           </section>
 
           <aside className="inspector">
@@ -465,13 +526,12 @@ function App() {
             <div className="inspector-summary"><div className="summary-count"><span className="count-icon proposal"><GitPullRequest size={16} /></span><div><strong>{proposalCount}</strong><span>propuestas abiertas</span></div></div><div className="summary-count"><span className="count-icon conflict"><AlertTriangle size={16} /></span><div><strong>{openClashCount}</strong><span>interferencias</span></div></div></div>
             <div className="inspector-section">
               <div className="section-title-row compact"><div><span className="eyebrow">CAMBIOS PROPUESTOS</span></div><button className="icon-button small" aria-label="Filtrar propuestas"><ArrowDown size={14} /></button></div>
-              <div className="proposal-list">{visibleProposals.slice(0, 3).map((item) => <button className="proposal-row" key={item.id} onClick={() => setActiveView('proposals')}><div className={'proposal-mark ' + item.color}><GitBranch size={16} /></div><div className="proposal-copy"><strong>{item.title}</strong><span>{item.discipline} <i /> #{item.numero}</span></div><span className={'proposal-state ' + item.color}>{item.status}</span></button>)}{!isPreview && visibleProposals.length === 0 && <p className="empty-note">Todavía no hay propuestas para revisar.</p>}</div>
+              <div className="proposal-list">{visibleProposals.slice(0, 3).map((item) => <button className="proposal-row" key={item.id} onClick={() => setActiveView('proposals')}><div className={'proposal-mark ' + item.color}><GitBranch size={16} /></div><div className="proposal-copy"><strong>{item.title}</strong><span>{item.discipline} <i /> #{item.numero}</span></div><span className={'proposal-state ' + item.color}>{item.status}</span></button>)}{visibleProposals.length === 0 && <p className="empty-note">Todavía no hay propuestas para revisar.</p>}</div>
               <button className="full-width-button" onClick={() => setActiveView('proposals')}>Ver todas las propuestas <ArrowRight size={14} /></button>
             </div>
             <div className="inspector-section conflict-section">
               <div className="section-title-row compact"><div><span className="eyebrow">INDICADORES DE VALIDACIÓN</span><h3>Interferencias detectadas</h3></div><span className="warning-count">{openClashCount} abiertas</span></div>
-              {isPreview && <div className="validation-meters"><div className="meter"><div className="meter-ring meter-orange"><span>02</span></div><span>Choques</span></div><div className="meter"><div className="meter-ring meter-cyan"><span>04</span></div><span>Revisar</span></div><div className="meter"><div className="meter-ring meter-green"><span>08</span></div><span>Coinciden</span></div></div>}
-              <div className="conflict-row"><span className="conflict-severity" /><div><strong>{isPreview ? 'V-12 · Cruce de disciplinas' : clashes[0]?.global_id || 'Sin elemento seleccionado'}</strong><span>{isPreview ? 'Estructuras ↔ Instalaciones' : clashes[0]?.regla || 'No hay interferencias abiertas'}</span></div><ChevronRight size={16} /></div>
+              <div className="conflict-row"><span className="conflict-severity" /><div><strong>{clashes[0]?.global_id || 'Sin elemento seleccionado'}</strong><span>{clashes[0]?.regla || 'No hay interferencias abiertas'}</span></div><ChevronRight size={16} /></div>
               <button className="full-width-button" onClick={() => setActiveView('clashes')}>Abrir centro de interferencias <ArrowRight size={14} /></button>
             </div>
             <div className="assistant-section">
@@ -505,25 +565,7 @@ function App() {
           <button className="button button-primary auth-submit" disabled={projectBusy}>{projectBusy ? 'Creando…' : 'Crear proyecto'} <ArrowRight size={15} /></button>
         </form>
       </div>}
-      {authMode && <div className="modal-backdrop" onMouseDown={(event) => { if (!authBusy && event.target === event.currentTarget) setAuthMode(null) }}>
-        <form className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" onSubmit={handleAuth}>
-          <div className="auth-modal-header"><div className="auth-mark"><span className="brand-cube brand-cube-small"><i /><i /><i /></span></div><button type="button" className="icon-button" aria-label="Cerrar" disabled={authBusy} onClick={() => setAuthMode(null)}><X size={18} /></button></div>
-          <h2 id="auth-title">{authMode === 'register' ? 'Crear cuenta' : 'Iniciar sesión'}</h2>
-          {authNotice && <p className="auth-notice" role="status">{authNotice}</p>}
-          <label>Correo electrónico<input type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="nombre@empresa.com" required /></label>
-          <label>Contraseña<input type="password" autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-            minLength={authMode === 'register' ? 6 : undefined} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} required /></label>
-          {authError && <div className="auth-error" role="alert"><AlertTriangle size={15} />{authError}</div>}
-          <button className="button button-primary auth-submit" type="submit" disabled={authBusy}>
-            {authBusy ? 'Conectando…' : authMode === 'register' ? 'Crear cuenta' : 'Iniciar sesión'} <ArrowRight size={15} />
-          </button>
-          <button type="button" className="button button-outline auth-submit" disabled={authBusy}
-            onClick={() => openAuth(authMode === 'register' ? 'login' : 'register')}>
-            {authMode === 'register' ? 'Ya tengo una cuenta' : 'Registrarme'}
-          </button>
-          {!hasSupabaseConfig() && <span className="auth-hint">Falta configurar las variables públicas de Supabase en .env.local.</span>}
-        </form>
-      </div>}
+
     </div>
   )
 }
