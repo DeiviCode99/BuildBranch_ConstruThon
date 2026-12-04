@@ -4,7 +4,7 @@ from uuid import UUID
 
 from supabase import Client
 
-from app.schemas.consultas import Version
+from app.schemas.consultas import Cambio, Choque, EstadoChoque, Version
 from app.schemas.decisiones import Decision
 from app.schemas.propuestas import EstadoPropuesta, Propuesta, Revision
 
@@ -22,7 +22,6 @@ def listar_propuestas(
         consulta = consulta.eq("disciplina", disciplina.strip().lower())
     filas = consulta.order("numero", desc=True).execute().data
     return [Propuesta.model_validate(fila) for fila in filas]
-
 
 
 def buscar_propuesta(db: Client, proyecto_id: UUID, propuesta_id: UUID) -> Propuesta | None:
@@ -53,9 +52,7 @@ def listar_revisiones(
     return [Revision.model_validate(fila) for fila in consulta.execute().data]
 
 
-def listar_decisiones(
-    db: Client, propuesta_id: UUID, limite: int | None = None
-) -> list[Decision]:
+def listar_decisiones(db: Client, propuesta_id: UUID, limite: int | None = None) -> list[Decision]:
     """La propuesta debe haberse verificado en el proyecto antes de consultar sus decisiones."""
     consulta = (
         db.table("decisiones")
@@ -79,3 +76,22 @@ def consultar_versiones(db: Client, proyecto_id: UUID) -> list[Version]:
     )
 
     return [Version.model_validate(fila) for fila in filas]
+
+
+def listar_choques(
+    db: Client, proyecto_id: UUID, estado: EstadoChoque | None = None, limite: int | None = None
+) -> list[Choque]:
+    consulta = db.table("choques").select("*").eq("proyecto_id", str(proyecto_id))
+    if estado:
+        consulta = consulta.eq("estado", estado)
+    consulta = consulta.order("creado_en", desc=True).order("id", desc=True)
+    if limite is not None:
+        consulta = consulta.limit(limite)
+    return [Choque.model_validate(fila) for fila in consulta.execute().data]
+
+
+def listar_cambios(db: Client, revision_id: UUID, limite: int | None = None) -> list[Cambio]:
+    consulta = db.table("cambios").select("*").eq("revision_id", str(revision_id))
+    if limite is not None:
+        consulta = consulta.order("id").limit(limite)
+    return [Cambio.model_validate(fila) for fila in consulta.execute().data]

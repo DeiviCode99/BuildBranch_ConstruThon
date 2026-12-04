@@ -155,7 +155,7 @@ def ver_propuesta(
             decisiones=consultas.listar_decisiones(db, propuesta_id),
         )
     ultima = revisiones[0].id
-    cambios = db.table("cambios").select("*").eq("revision_id", str(ultima)).execute().data
+    cambios = consultas.listar_cambios(db, ultima)
     choques = (
         db.table("choques")
         .select("*")

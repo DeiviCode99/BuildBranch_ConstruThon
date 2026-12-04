@@ -10,9 +10,9 @@ class PreguntaAsistente(BaseModel):
 
 
 class ReferenciaAsistente(BaseModel):
-    tipo: Literal["propuesta", "version"]
+    tipo: Literal["propuesta", "version", "choque"]
     id: UUID
-    numero: int
+    numero: int | None = None
     titulo: str
 
 

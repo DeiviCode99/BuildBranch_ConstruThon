@@ -3,13 +3,13 @@ from uuid import uuid4
 
 import httpx
 
-from app.asistente import claude, gemini
+from app.asistente import claude, gemini, protocolo
 from app.asistente.herramientas import ConsultasAsistente
 from app.config import Settings, get_settings
 from app.schemas.comunes import Miembro, Rol
 from app.schemas.propuestas import EstadoPropuesta
 from tests.conftest import PROYECTO_ID, USUARIO_ID, BaseFalsa, respuesta
-from tests.test_consultas import filtros
+from tests.test_consultas import REV_1, REV_2, choque, filtros
 from tests.test_subidas import PROPUESTA_ID, fila_propuesta, fila_revision
 
 
@@ -254,3 +254,70 @@ def test_historial_rechaza_usuario_ajeno_antes_de_leer(api):
     base = BaseFalsa()
     assert api(base, rol=None).get(URL).status_code == 404
     assert base.llamadas_a("mensajes_asistente", "select") == []
+
+
+def test_asistente_consulta_choques_con_referencias_del_proyecto():
+    fila = choque(propiedades={"elemento": "Viga V-12"})
+    base = BaseFalsa(
+        {
+            ("choques", "select"): respuesta([fila]),
+            ("revisiones", "select"): respuesta(
+                [
+                    {
+                        "id": REV_1,
+                        "numero": 1,
+                        "estado": "lista",
+                        "propuestas": {
+                            "id": str(PROPUESTA_ID),
+                            "numero": 1,
+                            "titulo": "Refuerzo",
+                            "proyecto_id": str(PROYECTO_ID),
+                        },
+                    },
+                    {
+                        "id": REV_2,
+                        "numero": 1,
+                        "estado": "lista",
+                        "propuestas": {
+                            "id": str(uuid4()),
+                            "numero": 2,
+                            "titulo": "Proyecto ajeno",
+                            "proyecto_id": str(uuid4()),
+                        },
+                    },
+                ]
+            ),
+        }
+    )
+    contenido, tipo, filas = protocolo.ejecutar(
+        herramientas(base), "listar_choques", {"estado": "abierto"}
+    )
+    (registro,) = contenido["registros"]
+    assert registro["revision_a"]["propuesta"]["titulo"] == "Refuerzo"
+    assert "propuesta" not in registro["revision_b"]
+    assert "propuestas" not in registro["revision_b"]
+    for tabla in ("choques", "revisiones"):
+        assert ("eq", ("proyecto_id", str(PROYECTO_ID))) in filtros(base, tabla)
+    referencias = {}
+    protocolo.registrar_referencias(referencias, tipo, filas)
+    assert referencias[("choque", fila["id"])].titulo == "Choque en Viga V-12"
+
+
+def test_asistente_distingue_cambios_pendientes_de_resultados_vacios():
+    base = BaseFalsa(
+        {
+            ("propuestas", "select"): respuesta([fila_propuesta()]),
+            ("revisiones", "select"): [
+                respuesta([fila_revision(estado="procesando")]),
+                respuesta([fila_revision(estado="lista")]),
+            ],
+        }
+    )
+    asistente = herramientas(base)
+    pendiente = asistente.consultar_cambios(PROPUESTA_ID, limite=50)
+    assert pendiente["revision"]["estado"] == "procesando"
+    assert base.llamadas_a("cambios", "select") == []
+    completada = asistente.consultar_cambios(PROPUESTA_ID, limite=50)
+    assert completada["revision"]["estado"] == "lista"
+    assert completada["cambios"] == []
+    assert ("eq", ("revision_id", completada["revision"]["id"])) in filtros(base, "cambios")
