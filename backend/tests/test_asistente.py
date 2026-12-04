@@ -1,6 +1,11 @@
+from copy import deepcopy
 from uuid import uuid4
 
+import httpx
+
+from app.asistente import claude, gemini
 from app.asistente.herramientas import ConsultasAsistente
+from app.config import Settings, get_settings
 from app.schemas.comunes import Miembro, Rol
 from app.schemas.propuestas import EstadoPropuesta
 from tests.conftest import PROYECTO_ID, USUARIO_ID, BaseFalsa, respuesta
@@ -24,13 +29,15 @@ def test_asistente_lista_propuestas_y_versiones_del_proyecto():
         "aprobada_por": str(USUARIO_ID),
         "aprobada_en": "2026-12-03T12:00:00Z",
     }
-    base = BaseFalsa({
-        ("propuestas", "select"): respuesta([fila_propuesta(base_version_id=version_id)]),
-        ("versiones", "select"): respuesta([version]),
-    })
+    base = BaseFalsa(
+        {
+            ("propuestas", "select"): respuesta([fila_propuesta(base_version_id=version_id)]),
+            ("versiones", "select"): respuesta([version]),
+        }
+    )
     asistente = herramientas(base)
-    propuesta, = asistente.listar_propuestas(EstadoPropuesta.ABIERTA)
-    publicada, = asistente.consultar_versiones()
+    (propuesta,) = asistente.listar_propuestas(EstadoPropuesta.ABIERTA)
+    (publicada,) = asistente.consultar_versiones()
     assert propuesta["id"] == str(PROPUESTA_ID)
     assert propuesta["base_version_id"] == publicada["id"]
     assert publicada["numero"] == 1
@@ -41,10 +48,12 @@ def test_asistente_lista_propuestas_y_versiones_del_proyecto():
 
 
 def test_asistente_devuelve_estado_de_revision_sin_ruta_privada():
-    base = BaseFalsa({
-        ("propuestas", "select"): respuesta([fila_propuesta()]),
-        ("revisiones", "select"): respuesta([fila_revision(estado="procesando")]),
-    })
+    base = BaseFalsa(
+        {
+            ("propuestas", "select"): respuesta([fila_propuesta()]),
+            ("revisiones", "select"): respuesta([fila_revision(estado="procesando")]),
+        }
+    )
     resumen = herramientas(base).resumir_propuesta(PROPUESTA_ID)
     assert resumen["ultima_revision"]["estado"] == "procesando"
     assert "archivo_ruta" not in resumen["ultima_revision"]
@@ -59,3 +68,119 @@ def test_asistente_rechaza_propuesta_ajena_sin_leer_su_detalle():
     assert ("eq", ("id", str(ajena))) in filtros(base, "propuestas")
     assert ("eq", ("proyecto_id", str(PROYECTO_ID))) in filtros(base, "propuestas")
     assert [llamada.tabla for llamada in base.llamadas] == ["propuestas"]
+
+
+URL = f"/proyectos/{PROYECTO_ID}/asistente"
+
+
+def test_endpoint_asistente_consulta_propuestas_y_devuelve_referencias(api, monkeypatch):
+    base = BaseFalsa({("propuestas", "select"): respuesta([fila_propuesta()])})
+    cliente = api(base, Rol.LECTOR)
+    cliente.app.dependency_overrides[get_settings] = lambda: Settings(
+        llm_provider="claude", llm_api_key="prueba"
+    )
+    peticiones = []
+    mensajes = iter(
+        [
+            {
+                "stop_reason": "tool_use",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_1",
+                        "name": "listar_propuestas",
+                        "input": {"estado": "abierta"},
+                    }
+                ],
+            },
+            {
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "Hay una propuesta."}],
+            },
+        ]
+    )
+
+    def post(self, url, *, json):
+        peticiones.append(deepcopy(json))
+        return httpx.Response(200, json=next(mensajes), request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(claude.httpx.Client, "post", post)
+    resultado = cliente.request("POST", URL, json={"mensaje": "¿Qué propuestas están abiertas?"})
+    assert resultado.status_code == 200
+    assert resultado.json()["respuesta"] == "Hay una propuesta."
+    assert resultado.json()["referencias"][0]["id"] == str(PROPUESTA_ID)
+    (herramienta,) = peticiones[1]["messages"][-1]["content"]
+    assert herramienta["tool_use_id"] == "toolu_1"
+    assert str(PROPUESTA_ID) in herramienta["content"]
+    assert ("eq", ("proyecto_id", str(PROYECTO_ID))) in filtros(base, "propuestas")
+
+
+def test_endpoint_asistente_rechaza_usuario_ajeno(api, monkeypatch):
+    def fallar(*args):
+        raise AssertionError("Una solicitud ajena no debe llegar a Claude")
+
+    monkeypatch.setattr(claude, "responder", fallar)
+    assert api(BaseFalsa(), rol=None).post(URL, json={"mensaje": "Hola"}).status_code == 404
+
+
+def test_endpoint_asistente_maneja_error_de_claude(api, monkeypatch):
+    cliente = api(BaseFalsa())
+    cliente.app.dependency_overrides[get_settings] = lambda: Settings(
+        llm_provider="claude", llm_api_key="prueba"
+    )
+
+    def post(self, url, *, json):
+        return httpx.Response(401, text="detalle privado", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(claude.httpx.Client, "post", post)
+    resultado = cliente.request("POST", URL, json={"mensaje": "Hola"})
+    assert resultado.status_code == 502
+    assert resultado.json() == {"detail": "Claude no pudo responder en este momento"}
+
+
+def test_gemini_tool_call_preserva_firma_y_devuelve_referencias(api, monkeypatch):
+    base = BaseFalsa({("propuestas", "select"): respuesta([fila_propuesta()])})
+    cliente = api(base, Rol.LECTOR)
+    cliente.app.dependency_overrides[get_settings] = lambda: Settings(gemini_api_key="prueba")
+    turno = {
+        "role": "model",
+        "parts": [
+            {
+                "functionCall": {
+                    "id": "fc_1",
+                    "name": "listar_propuestas",
+                    "args": {"estado": "abierta"},
+                },
+                "thoughtSignature": "firma-de-prueba",
+            }
+        ],
+    }
+    respuestas = iter([turno, {"role": "model", "parts": [{"text": "Hay una propuesta."}]}])
+    peticiones = []
+
+    def post(self, url, *, json):
+        peticiones.append(deepcopy(json))
+        cuerpo = {"candidates": [{"finishReason": "STOP", "content": next(respuestas)}]}
+        return httpx.Response(200, json=cuerpo, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(gemini.httpx.Client, "post", post)
+    resultado = cliente.request("POST", URL, json={"mensaje": "¿Qué propuestas están abiertas?"})
+    assert resultado.status_code == 200
+    assert resultado.json()["referencias"][0]["id"] == str(PROPUESTA_ID)
+    assert peticiones[1]["contents"][-2] == turno
+    consulta = peticiones[1]["contents"][-1]["parts"][0]["functionResponse"]
+    assert consulta["id"] == "fc_1"
+    assert consulta["response"]["output"]["registros"][0]["id"] == str(PROPUESTA_ID)
+    assert ("eq", ("proyecto_id", str(PROYECTO_ID))) in filtros(base, "propuestas")
+
+
+def test_gemini_devuelve_error_de_cuota(api, monkeypatch):
+    cliente = api(BaseFalsa())
+    cliente.app.dependency_overrides[get_settings] = lambda: Settings(gemini_api_key="prueba")
+
+    def post(self, url, *, json):
+        return httpx.Response(429, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(gemini.httpx.Client, "post", post)
+    resultado = cliente.request("POST", URL, json={"mensaje": "Hola"})
+    assert resultado.status_code == 429
