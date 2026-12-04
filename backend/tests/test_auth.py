@@ -32,10 +32,13 @@ def crear_token(
     sub: str | None = str(USUARIO_ID),
     aud: str = "authenticated",
     vence_en: int = 3600,
+    emitido_en: int | None = None,
 ) -> str:
     datos = {"aud": aud, "exp": int(time.time()) + vence_en, "email": "ana@demo.co"}
     if sub is not None:
         datos["sub"] = sub
+    if emitido_en is not None:
+        datos["iat"] = int(time.time()) + emitido_en
     return jwt.encode(datos, clave, algorithm=algoritmo, headers={"kid": "clave-prueba"})
 
 
@@ -86,6 +89,11 @@ def test_token_valido_devuelve_al_usuario(cliente):
     respuesta = cliente.get("/yo", headers=con_token(crear_token()))
     assert respuesta.status_code == 200
     assert respuesta.json() == {"id": str(USUARIO_ID), "correo": "ana@demo.co"}
+
+
+def test_token_recien_emitido_tolere_desfase_pequeno(cliente):
+    assert cliente.get("/yo", headers=con_token(crear_token(emitido_en=4))).status_code == 200
+    assert cliente.get("/yo", headers=con_token(crear_token(emitido_en=30))).status_code == 401
 
 
 @pytest.mark.parametrize(

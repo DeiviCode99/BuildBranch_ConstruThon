@@ -12,6 +12,18 @@ import { getSupabaseClient, hasSupabaseConfig } from './lib/supabase'
 type ViewKey = 'workspace' | 'proposals' | 'clashes' | 'history'
 type SymbolKey = 'branch' | 'checkpoint' | 'request' | 'approval' | 'merge' | 'repository' | 'conflict' | 'member'
 
+type AuthMode = 'login' | 'register'
+type ProjectList = { accountId: string; items: Project[]; selectedId: string; error: string }
+type ProjectData = {
+  accountId: string
+  projectId: string
+  summary: Project | null
+  proposals: Proposal[]
+  clashes: Clash[]
+  versions: ProjectVersion[]
+  error: string
+}
+
 const symbolIcons: Record<SymbolKey, LucideIcon> = {
   branch: Layers, checkpoint: GitCommitHorizontal, request: GitPullRequest,
   approval: ShieldCheck, merge: GitMerge, repository: Boxes,
@@ -47,15 +59,14 @@ function App() {
   const supabase = getSupabaseClient()
   const [session, setSession] = useState<Session | null>(null)
   const [health, setHealth] = useState<'checking' | 'online' | 'offline'>('checking')
-  const [projects, setProjects] = useState<Project[]>([])
-  const [activeProject, setActiveProject] = useState<Project | null>(null)
-  const [proposals, setProposals] = useState<Proposal[]>([])
-  const [clashes, setClashes] = useState<Clash[]>([])
-  const [versions, setVersions] = useState<ProjectVersion[]>([])
-  const [loadingProject, setLoadingProject] = useState(false)
-  const [dataError, setDataError] = useState('')
+  const [projectList, setProjectList] = useState<ProjectList | null>(null)
+  const [projectData, setProjectData] = useState<ProjectData | null>(null)
+  const [reload, setReload] = useState(0)
+  const [showProjectForm, setShowProjectForm] = useState(false)
+  const [projectBusy, setProjectBusy] = useState(false)
+  const [projectError, setProjectError] = useState('')
   const [activeView, setActiveView] = useState<ViewKey>('workspace')
-  const [showAuth, setShowAuth] = useState(false)
+  const [authMode, setAuthMode] = useState<AuthMode | null>(null)
   const [showUpload, setShowUpload] = useState(false)
   const [uploadBusy, setUploadBusy] = useState(false)
   const [uploadError, setUploadError] = useState('')
@@ -65,12 +76,28 @@ function App() {
   const [successMessage, setSuccessMessage] = useState('')
   const [authBusy, setAuthBusy] = useState(false)
   const [authError, setAuthError] = useState('')
+  const [authNotice, setAuthNotice] = useState('')
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
   const [showAllSymbols, setShowAllSymbols] = useState(false)
   const [viewerMode, setViewerMode] = useState<'modelo' | 'diferencias'>('diferencias')
   const [selectedFloor, setSelectedFloor] = useState('Nivel 02')
   const [assistantOpen, setAssistantOpen] = useState(true)
+
+  const token = session?.access_token
+  const accountId = session?.user.id
+  const currentList = accountId && projectList?.accountId === accountId ? projectList : null
+  const projects = currentList?.items ?? []
+  const selectedProject = projects.find((item) => item.id === currentList?.selectedId)
+  const projectId = selectedProject?.id
+  const currentData = projectData?.accountId === accountId && projectData?.projectId === projectId
+    ? projectData : null
+  const activeProject = currentData?.summary ?? selectedProject
+  const proposals = currentData?.proposals ?? []
+  const clashes = currentData?.clashes ?? []
+  const versions = currentData?.versions ?? []
+  const loadingProject = Boolean(session && (!currentList || (projectId && !currentData)))
+  const dataError = currentList?.error || currentData?.error
 
   useEffect(() => {
     let alive = true
@@ -82,64 +109,144 @@ function App() {
 
   useEffect(() => {
     if (!supabase) return
-    supabase.auth.getSession().then(({ data }) => setSession(data.session))
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, currentSession) => setSession(currentSession))
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, currentSession) => {
+      setSession(currentSession)
+      if (!currentSession) {
+        setProjectList(null)
+        setProjectData(null)
+        setShowProjectForm(false)
+        setShowUpload(false)
+        setSuccessMessage('')
+      }
+    })
     return () => listener.subscription.unsubscribe()
   }, [supabase])
 
   useEffect(() => {
-    if (!session) {
-      setProjects([]); setActiveProject(null); setProposals([]); setClashes([]); setVersions([]); setDataError('')
-      return
-    }
+    if (!token || !accountId) return
     let alive = true
-    const token = session.access_token
-    setLoadingProject(true); setDataError('')
-    buildBranchApi.projects(token).then(async (items) => {
+    buildBranchApi.projects(token).then((items) => {
       if (!alive) return
-      setProjects(items)
-      const current = items[0]
-      if (!current) {
-        setActiveProject(null); setProposals([]); setClashes([]); setVersions([])
-        return
-      }
-      setActiveProject(current)
-      const results = await Promise.allSettled([
-        buildBranchApi.project(current.id, token),
-        buildBranchApi.proposals(current.id, token),
-        buildBranchApi.clashes(current.id, token),
-        buildBranchApi.versions(current.id, token),
-      ])
-      if (!alive) return
-      const [summary, nextProposals, nextClashes, nextVersions] = results
-      if (summary.status === 'fulfilled') setActiveProject(summary.value)
-      if (nextProposals.status === 'fulfilled') setProposals(nextProposals.value)
-      if (nextClashes.status === 'fulfilled') setClashes(nextClashes.value)
-      if (nextVersions.status === 'fulfilled') setVersions(nextVersions.value)
-      const failed = results.find((item) => item.status === 'rejected')
-      if (failed?.status === 'rejected') setDataError('Algunas secciones no pudieron cargar: ' + (failed.reason instanceof Error ? failed.reason.message : 'error de API'))
+      setProjectList((current) => ({
+        accountId, items, error: '',
+        selectedId: items.find((item) => current?.accountId === accountId
+          && current.selectedId === item.id)?.id ?? items[0]?.id ?? '',
+      }))
     }).catch((error: unknown) => {
-      if (alive) setDataError(error instanceof Error ? error.message : 'No se pudieron cargar tus proyectos.')
-    }).finally(() => { if (alive) setLoadingProject(false) })
+      if (!alive) return
+      setProjectList({
+        accountId, items: [], selectedId: '',
+        error: error instanceof Error ? error.message : 'No se pudieron cargar tus proyectos.',
+      })
+    })
     return () => { alive = false }
-  }, [session])
+  }, [accountId, token, reload])
 
-  async function handleSignIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  useEffect(() => {
+    if (!token || !accountId || !projectId) return
+    let alive = true
+    Promise.allSettled([
+      buildBranchApi.project(projectId, token),
+      buildBranchApi.proposals(projectId, token),
+      buildBranchApi.clashes(projectId, token),
+      buildBranchApi.versions(projectId, token),
+    ]).then(([summary, nextProposals, nextClashes, nextVersions]) => {
+      if (!alive) return
+      const failed = [summary, nextProposals, nextClashes, nextVersions]
+        .some((item) => item.status === 'rejected')
+      setProjectData({
+        accountId, projectId,
+        summary: summary.status === 'fulfilled' ? summary.value : null,
+        proposals: nextProposals.status === 'fulfilled' ? nextProposals.value : [],
+        clashes: nextClashes.status === 'fulfilled' ? nextClashes.value : [],
+        versions: nextVersions.status === 'fulfilled' ? nextVersions.value : [],
+        error: failed ? 'No se pudieron cargar todos los datos del proyecto.' : '',
+      })
+    })
+    return () => { alive = false }
+  }, [accountId, token, projectId, reload])
+
+  function openAuth(mode: AuthMode) {
+    setAuthMode(mode)
     setAuthError('')
-    if (!supabase || !hasSupabaseConfig()) {
+    setAuthNotice('')
+    setAuthPassword('')
+  }
+
+  async function handleAuth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (authBusy) return
+    setAuthError('')
+    setAuthNotice('')
+    if (!supabase) {
       setAuthError('Configura VITE_SUPABASE_URL y VITE_SUPABASE_PUBLISHABLE_KEY en frontend/.env.local.')
       return
     }
+    const credentials = { email: authEmail.trim(), password: authPassword }
     setAuthBusy(true)
-    const { error } = await supabase.auth.signInWithPassword({ email: authEmail, password: authPassword })
-    setAuthBusy(false)
-    if (error) { setAuthError(error.message); return }
-    setShowAuth(false); setAuthPassword('')
+    try {
+      const { data, error } = authMode === 'register'
+        ? await supabase.auth.signUp({
+          ...credentials,
+          options: { emailRedirectTo: new URL('/', window.location.origin).href },
+        })
+        : await supabase.auth.signInWithPassword(credentials)
+      if (error) {
+        const messages: Record<string, string> = {
+          invalid_credentials: 'Revisa tu correo y contraseña.',
+          email_not_confirmed: 'Confirma tu correo antes de iniciar sesión.',
+          user_already_exists: 'Ya existe una cuenta con ese correo. Inicia sesión.',
+          signup_disabled: 'El registro está deshabilitado en Supabase.',
+        }
+        setAuthError(messages[error.code ?? ''] ?? error.message)
+        return
+      }
+      setAuthPassword('')
+      if (authMode === 'register' && !data.session) {
+        setAuthMode('login')
+        setAuthNotice('Revisa tu correo para confirmar la cuenta y luego inicia sesión.')
+      } else {
+        setAuthMode(null)
+      }
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'No se pudo conectar con Supabase.')
+    } finally {
+      setAuthBusy(false)
+    }
   }
+
   async function handleSignOut() {
-    if (supabase) await supabase.auth.signOut()
+    if (!supabase) return
+    const { error } = await supabase.auth.signOut({ scope: 'local' })
+    setAuthError(error ? 'No se pudo cerrar la sesión. Intenta de nuevo.' : '')
   }
+
+  async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!token || !accountId || projectBusy) return
+    const fields = new FormData(event.currentTarget)
+    const nombre = String(fields.get('nombre') ?? '').trim()
+    const descripcion = String(fields.get('descripcion') ?? '').trim()
+    if (!nombre) {
+      setProjectError('Escribe el nombre del proyecto.')
+      return
+    }
+    setProjectBusy(true)
+    setProjectError('')
+    try {
+      const project = await buildBranchApi.createProject(token, nombre, descripcion)
+      setProjectList((current) => current?.accountId === accountId ? {
+        ...current, items: [project, ...current.items], selectedId: project.id, error: '',
+      } : current)
+      setActiveView('workspace')
+      setShowProjectForm(false)
+    } catch (error) {
+      setProjectError(error instanceof Error ? error.message : 'No se pudo crear el proyecto.')
+    } finally {
+      setProjectBusy(false)
+    }
+  }
+
   async function handleUploadProposal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setUploadError('')
@@ -154,8 +261,7 @@ function App() {
     setUploadBusy(true)
     try {
       const result = await buildBranchApi.createProposal(activeProject.id, session.access_token, uploadTitle, selectedIfc, uploadMessage)
-      const updated = await buildBranchApi.proposals(activeProject.id, session.access_token)
-      setProposals(updated)
+      setReload((value) => value + 1)
       setSuccessMessage('Propuesta #' + result.propuesta.numero + ' subida. El backend recibió el IFC para procesarlo.')
       setShowUpload(false)
       setUploadTitle('')
@@ -168,10 +274,13 @@ function App() {
     }
   }
   const isPreview = !session
-  const projectName = activeProject?.nombre || 'Edificio Demo'
-  const proposalCount = isPreview ? 3 : proposals.length
-  const openClashCount = isPreview ? 2 : clashes.filter((item) => item.estado !== 'cerrado').length
-  const currentVersion = isPreview ? 3 : versions[0]?.numero
+  const projectName = isPreview ? 'Edificio Demo' : activeProject?.nombre ?? 'Sin proyecto seleccionado'
+  const proposalCount = isPreview ? 3 : activeProject?.propuestas_abiertas
+    ?? proposals.filter((item) => ['abierta', 'ajustes'].includes(item.estado)).length
+  const openClashCount = isPreview ? 2 : activeProject?.choques_abiertos
+    ?? clashes.filter((item) => item.estado === 'abierto').length
+  const currentVersion = isPreview ? 3 : versions.find((item) =>
+    item.id === activeProject?.version_principal_id)?.numero
   const visibleProposals = isPreview ? demoProposals : proposals.map((item) => ({
     id: item.id, numero: item.numero, title: item.titulo, discipline: item.disciplina,
     status: item.desactualizada ? 'Base desactualizada' : item.estado,
@@ -215,7 +324,7 @@ function App() {
         </div>
         <div className="project-picker">
           <div className="project-avatar"><Box size={17} /></div>
-          <div className="project-picker-copy"><span className="eyebrow">PROYECTO BIM</span><strong>{projectName}</strong></div>{session && projects.length > 1 && <span className="project-count">{projects.length}</span>}<ChevronDown size={15} className="muted-icon" />
+          <div className="project-picker-copy"><span className="eyebrow">PROYECTO BIM</span><strong>{projectName}</strong></div>
         </div>
         <div className="sidebar-section-heading">
           <div><span className="eyebrow">CONTROL DE VERSIONES</span><h2>Ramas de trabajo</h2></div>
@@ -260,11 +369,34 @@ function App() {
             {isPreview ? <span className="preview-chip"><span /> VISTA PREVIA</span> : <span className="connected-chip"><Check size={13} /> CONECTADO</span>}
             <button className="icon-button notification-button" aria-label="Avisos"><Bell size={18} /><i /></button>
             {session ? <button className="user-menu" onClick={handleSignOut} title="Cerrar sesión"><span className="user-avatar">{session.user.email?.slice(0, 1).toUpperCase() || 'U'}</span><span className="user-email">{session.user.email}</span><LogOut size={14} /></button>
-              : <button className="button button-outline button-small" onClick={() => { setShowAuth(true); setAuthError('') }}>Conectar cuenta</button>}
+              : <>
+                <button className="button button-outline button-small" onClick={() => openAuth('login')}>Iniciar sesión</button>
+                <button className="button button-primary button-small" onClick={() => openAuth('register')}>Registrarse</button>
+              </>}
           </div>
         </header>
-        {isPreview && <div className="preview-notice"><span className="preview-notice-icon"><Check size={13} /></span><span><strong>Vista de diseño con datos de ejemplo.</strong> Conecta tu cuenta para cargar proyectos reales.</span><button onClick={() => setShowAuth(true)}>Iniciar sesión <ArrowRight size={13} /></button></div>}
-        {dataError && <div className="api-error" role="status"><AlertTriangle size={15} />{dataError}</div>}
+        {isPreview && <div className="preview-notice"><span className="preview-notice-icon"><Check size={13} /></span><span><strong>Vista de diseño con datos de ejemplo.</strong> Inicia sesión para cargar proyectos reales.</span></div>}
+        {session && <section className="project-toolbar" aria-label="Gestión del proyecto">
+          <label className="project-select-label" htmlFor="active-project">Proyecto activo
+            <select id="active-project" value={projectId ?? ''} disabled={!projects.length || projectBusy}
+              onChange={(event) => {
+                const selectedId = event.currentTarget.value
+                setProjectList((current) => current ? { ...current, selectedId } : current)
+                setActiveView('workspace')
+                setSuccessMessage('')
+              }}>
+              {!projects.length && <option value="">{loadingProject ? 'Cargando…' : 'Sin proyectos'}</option>}
+              {projects.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
+            </select>
+          </label>
+          {activeProject?.mi_rol && <span className="project-role">Rol: {activeProject.mi_rol}</span>}
+          <button className="button button-outline" disabled={!currentList || projectBusy}
+            onClick={() => { setProjectError(''); setShowProjectForm(true) }}><Plus size={15} /> Crear proyecto</button>
+        </section>}
+        {dataError && <div className="api-error" role="status"><AlertTriangle size={15} />{dataError}
+          <button className="button button-outline button-small" onClick={() => setReload((value) => value + 1)}>Reintentar</button>
+        </div>}
+        {session && authError && <div className="api-error" role="alert">{authError}</div>}
         {successMessage && <div className="success-message" role="status"><Check size={15} />{successMessage}<button aria-label="Cerrar aviso" onClick={() => setSuccessMessage('')}><X size={14} /></button></div>}
 
         <div className="workspace-body">
@@ -272,9 +404,12 @@ function App() {
             <div className="page-heading">
               <div><div className="eyebrow">{activeView === 'workspace' ? 'ESPACIO DE TRABAJO' : activeView === 'proposals' ? 'CONTROL DE CAMBIOS' : activeView === 'clashes' ? 'VALIDACIÓN TÉCNICA' : 'HISTORIAL DEL MODELO'}</div>
                 <h1>{activeView === 'workspace' ? 'Modelo y propuestas' : activeView === 'proposals' ? 'Propuestas de cambio' : activeView === 'clashes' ? 'Interferencias detectadas' : 'Versiones del proyecto'}</h1></div>
-              <div className="heading-actions"><button className="button button-outline"><UsersRound size={16} /> Equipo</button><button className="button button-primary" onClick={() => session ? setShowUpload(true) : setShowAuth(true)}><Plus size={16} /> Subir propuesta</button></div>
+              <div className="heading-actions"><button className="button button-outline"><UsersRound size={16} /> Equipo</button><button className="button button-primary" disabled={Boolean(session && !activeProject)} onClick={() => session ? setShowUpload(true) : openAuth('login')}><Plus size={16} /> Subir propuesta</button></div>
             </div>
             {loadingProject && <div className="loading-strip"><Activity size={15} /> Cargando datos del proyecto…</div>}
+            {session && !loadingProject && !dataError && !activeProject &&
+              <p className="empty-note">Crea un proyecto para empezar.</p>}
+            {activeProject?.descripcion && <p className="project-description">{activeProject.descripcion}</p>}
 
             <div className="viewer-card">
               <div className="viewer-topline">
@@ -313,7 +448,7 @@ function App() {
               <div className="viewer-bottomline"><div className="model-info"><span className="file-pill"><FileText size={14} /> IFC 4</span><span>Modelo federado</span><span className="info-divider" /><span>Actualizado hace 18 min</span></div><button className="text-button" onClick={() => setActiveView('history')}>Ver historial del modelo <ArrowRight size={14} /></button></div>
             </div>
 
-        <div className="bottom-grid">
+        {isPreview && <div className="bottom-grid">
               <section className="summary-card">
                 <div className="section-title-row"><div><span className="eyebrow">ACTIVIDAD RECIENTE</span><h2>Últimos movimientos</h2></div><button className="text-button" onClick={() => setActiveView('history')}>Ver historial <ArrowRight size={14} /></button></div>
                 <div className="activity-list"><div className="activity-item"><span className="activity-icon orange"><GitPullRequest size={16} /></span><div><strong>Instalaciones subió una propuesta</strong><span>Recorrido sanitario en nivel 02</span></div><time>hace 12 min</time></div><div className="activity-item"><span className="activity-icon blue"><GitCommitHorizontal size={16} /></span><div><strong>Se creó un nuevo hito de revisión</strong><span>Versión principal v{currentVersion || 1}</span></div><time>hace 1 h</time></div></div>
@@ -322,7 +457,7 @@ function App() {
                 <div className="section-title-row"><div><span className="eyebrow">EQUIPO DEL PROYECTO</span><h2>Disciplinas activas</h2></div><button className="icon-button" aria-label="Ver equipo"><UsersRound size={17} /></button></div>
                 <div className="discipline-list"><span className="discipline-chip"><i className="discipline-dot architecture" /> Arquitectura <b>03</b></span><span className="discipline-chip"><i className="discipline-dot structure" /> Estructuras <b>02</b></span><span className="discipline-chip"><i className="discipline-dot installs" /> Instalaciones <b>04</b></span></div>
               </section>
-            </div>
+            </div>}
           </section>
 
           <aside className="inspector">
@@ -335,7 +470,7 @@ function App() {
             </div>
             <div className="inspector-section conflict-section">
               <div className="section-title-row compact"><div><span className="eyebrow">INDICADORES DE VALIDACIÓN</span><h3>Interferencias detectadas</h3></div><span className="warning-count">{openClashCount} abiertas</span></div>
-              <div className="validation-meters"><div className="meter"><div className="meter-ring meter-orange"><span>02</span></div><span>Choques</span></div><div className="meter"><div className="meter-ring meter-cyan"><span>04</span></div><span>Revisar</span></div><div className="meter"><div className="meter-ring meter-green"><span>08</span></div><span>Coinciden</span></div></div>
+              {isPreview && <div className="validation-meters"><div className="meter"><div className="meter-ring meter-orange"><span>02</span></div><span>Choques</span></div><div className="meter"><div className="meter-ring meter-cyan"><span>04</span></div><span>Revisar</span></div><div className="meter"><div className="meter-ring meter-green"><span>08</span></div><span>Coinciden</span></div></div>}
               <div className="conflict-row"><span className="conflict-severity" /><div><strong>{isPreview ? 'V-12 · Cruce de disciplinas' : clashes[0]?.global_id || 'Sin elemento seleccionado'}</strong><span>{isPreview ? 'Estructuras ↔ Instalaciones' : clashes[0]?.regla || 'No hay interferencias abiertas'}</span></div><ChevronRight size={16} /></div>
               <button className="full-width-button" onClick={() => setActiveView('clashes')}>Abrir centro de interferencias <ArrowRight size={14} /></button>
             </div>
@@ -359,14 +494,33 @@ function App() {
           <button className="button button-primary auth-submit" type="submit" disabled={uploadBusy}>{uploadBusy ? 'Subiendo IFC…' : 'Crear propuesta'} <ArrowRight size={15} /></button>
         </form>
       </div>}
-      {showAuth && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAuth(false) }}>
-        <form className="auth-modal" onSubmit={handleSignIn}>
-          <div className="auth-modal-header"><div className="auth-mark"><span className="brand-cube brand-cube-small"><i /><i /><i /></span></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={() => setShowAuth(false)}><X size={18} /></button></div>
-          <span className="eyebrow">BUILDBRANCH WORKSPACE</span><h2>Conecta tu cuenta</h2><p>Inicia sesión para cargar proyectos, propuestas e interferencias desde la API.</p>
+      {showProjectForm && session && <div className="modal-backdrop">
+        <form className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="project-form-title" onSubmit={handleCreateProject}>
+          <div className="auth-modal-header"><h2 id="project-form-title">Crear proyecto</h2>
+            <button type="button" className="icon-button" aria-label="Cerrar" disabled={projectBusy} onClick={() => setShowProjectForm(false)}><X size={18} /></button>
+          </div>
+          <label>Nombre del proyecto<input name="nombre" maxLength={120} required autoFocus /></label>
+          <label>Descripción (opcional)<textarea name="descripcion" maxLength={2000} rows={3} /></label>
+          {projectError && <div className="auth-error" role="alert"><AlertTriangle size={15} />{projectError}</div>}
+          <button className="button button-primary auth-submit" disabled={projectBusy}>{projectBusy ? 'Creando…' : 'Crear proyecto'} <ArrowRight size={15} /></button>
+        </form>
+      </div>}
+      {authMode && <div className="modal-backdrop" onMouseDown={(event) => { if (!authBusy && event.target === event.currentTarget) setAuthMode(null) }}>
+        <form className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" onSubmit={handleAuth}>
+          <div className="auth-modal-header"><div className="auth-mark"><span className="brand-cube brand-cube-small"><i /><i /><i /></span></div><button type="button" className="icon-button" aria-label="Cerrar" disabled={authBusy} onClick={() => setAuthMode(null)}><X size={18} /></button></div>
+          <h2 id="auth-title">{authMode === 'register' ? 'Crear cuenta' : 'Iniciar sesión'}</h2>
+          {authNotice && <p className="auth-notice" role="status">{authNotice}</p>}
           <label>Correo electrónico<input type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="nombre@empresa.com" required /></label>
-          <label>Contraseña<input type="password" autoComplete="current-password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="Tu contraseña" required /></label>
+          <label>Contraseña<input type="password" autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+            minLength={authMode === 'register' ? 6 : undefined} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} required /></label>
           {authError && <div className="auth-error" role="alert"><AlertTriangle size={15} />{authError}</div>}
-          <button className="button button-primary auth-submit" type="submit" disabled={authBusy}>{authBusy ? 'Conectando…' : 'Iniciar sesión'} <ArrowRight size={15} /></button>
+          <button className="button button-primary auth-submit" type="submit" disabled={authBusy}>
+            {authBusy ? 'Conectando…' : authMode === 'register' ? 'Crear cuenta' : 'Iniciar sesión'} <ArrowRight size={15} />
+          </button>
+          <button type="button" className="button button-outline auth-submit" disabled={authBusy}
+            onClick={() => openAuth(authMode === 'register' ? 'login' : 'register')}>
+            {authMode === 'register' ? 'Ya tengo una cuenta' : 'Registrarme'}
+          </button>
           {!hasSupabaseConfig() && <span className="auth-hint">Falta configurar las variables públicas de Supabase en .env.local.</span>}
         </form>
       </div>}

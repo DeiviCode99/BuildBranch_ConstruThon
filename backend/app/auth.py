@@ -23,6 +23,7 @@ from app.db import get_db
 from app.schemas.comunes import Miembro, Rol
 
 ALGORITMOS = ["ES256", "RS256"]
+DESFASE_RELOJ_SEGUNDOS = 8
 bearer = HTTPBearer(auto_error=False)
 
 class Usuario(BaseModel):
@@ -40,6 +41,7 @@ def verificar_token(token:str, settings:Settings) -> dict:
         clave.key,
         algorithms = ALGORITMOS,
         audience = "authenticated",
+        leeway=DESFASE_RELOJ_SEGUNDOS,
         options={"require": ["exp", "sub"]}
     )
 

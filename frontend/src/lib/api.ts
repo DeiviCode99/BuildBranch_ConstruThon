@@ -122,6 +122,12 @@ export const buildBranchApi = {
   health: () => request<{ estado: string }>('/health'),
   me: (token: string) => request<{ id: string; correo?: string | null }>('/yo', token),
   projects: (token: string) => request<Project[]>('/proyectos', token),
+  createProject: (token: string, nombre: string, descripcion: string) =>
+    request<Project>('/proyectos', token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nombre, descripcion: descripcion || null }),
+    }),
   project: (id: string, token: string) => request<Project>('/proyectos/' + id, token),
   proposals: (projectId: string, token: string) =>
     request<Proposal[]>('/proyectos/' + projectId + '/propuestas', token),
