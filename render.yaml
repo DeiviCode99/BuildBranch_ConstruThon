@@ -1,0 +1,27 @@
+# Despliegue del backend en Render (New → Blueprint → este repositorio).
+# Los valores con sync: false se piden en el panel de Render al crear el servicio:
+# nunca se escriben aquí, porque este archivo está en el repositorio.
+services:
+  - type: web
+    name: buildbranch-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.11"
+      - key: ENTORNO
+        value: produccion
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: CORS_ORIGENES # la URL del frontend en Vercel
+        sync: false
+      - key: FRONTEND_URL # la misma URL, para los enlaces de invitación
+        sync: false

@@ -1,0 +1,39 @@
+# Entornos virtuales
+.venv/
+venv/
+
+# Claves y variables de entorno (nunca se suben)
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Frontend
+node_modules/
+dist/
+build/
+.vercel/
+/frontend/chat-local/
+
+# Supabase CLI (archivos locales)
+backend/supabase/.temp/
+backend/supabase/.branches/
+
+# Editores y sistema
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Modelos IFC pesados fuera de /samples
+*.ifczip
