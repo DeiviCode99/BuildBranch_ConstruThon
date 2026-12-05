@@ -8,7 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, StringConstraints, model_validator
 
 from app.schemas.decisiones import Decision
-from app.schemas.propuestas import Propuesta, Revision
+from app.schemas.propuestas import Mensaje, Propuesta, Revision
 
 
 class EstadoChoque(StrEnum):
@@ -71,6 +71,11 @@ class Version(BaseModel):
     aprobada_por: UUID | None
     aprobada_en: datetime
     propuesta_id: UUID | None = None  # la propuesta que se publicó como esta versión
+    restaurada_de: UUID | None = None  # si nació de restaurar otra versión
+
+
+class RestaurarVersion(BaseModel):
+    comentario: Mensaje | None = None  # por qué se vuelve atrás; queda en la actividad
 
 
 class ModeloRevision(BaseModel):
