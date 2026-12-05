@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Crosshair, RotateCcw } from 'lucide-react'
+import { Blend, Crosshair, RotateCcw } from 'lucide-react'
 import { buildBranchApi } from './lib/api'
 import {
   COLORES, VisorIfc, type Geometria, type ModoVisor, type OrigenModelo, type Seleccion,
 } from './lib/ifcScene'
+import { limpiar, tipoObjeto } from './lib/palabras'
 
 const ESPERA_PROCESAMIENTO_MS = 5000
 
@@ -39,12 +40,12 @@ function Leyenda({ geometria }: { geometria: Geometria }) {
   const soloDatos = (item: Geometria['elementos'][number]) => item.clases?.join() === 'datos'
   const items = [
     { nombre: 'Agregado', color: COLORES.agregado, total: cuenta((i) => i.cambio === 'agregado') },
-    { nombre: 'Movido o redimensionado', color: COLORES.modificado,
+    { nombre: 'Movido o cambió de tamaño', color: COLORES.modificado,
       total: cuenta((i) => i.cambio === 'modificado' && !soloDatos(i)) },
-    { nombre: 'Solo datos', color: COLORES.datos, total: cuenta(soloDatos) },
+    { nombre: 'Cambió material o datos', color: COLORES.datos, total: cuenta(soloDatos) },
     { nombre: 'Eliminado', color: COLORES.eliminado, total: geometria.eliminados.length },
-    { nombre: 'Posición anterior', color: COLORES.anterior, total: cuenta((i) => Boolean(i.antes_bbox)) },
-    { nombre: 'Interferencia', color: COLORES.choque, total: geometria.choques.length },
+    { nombre: 'Dónde estaba antes', color: COLORES.anterior, total: cuenta((i) => Boolean(i.antes_bbox)) },
+    { nombre: 'Se cruza con algo', color: COLORES.choque, total: geometria.choques.length },
   ].filter((item) => item.total > 0)
   return <ul className="viewer-legend" aria-label="Leyenda del modelo">
     {items.map((item) => <li key={item.nombre} className="pill">
@@ -59,13 +60,12 @@ function Ficha({ seleccion }: { seleccion: Seleccion }) {
   return <>
     {(seleccion.cambio || seleccion.choques.length > 0) && <span className="pill">
       {color && <Muestra color={color} />}
-      {[seleccion.cambio && nombresCambio[seleccion.cambio], seleccion.choques.length && 'Con choque']
+      {[seleccion.cambio && nombresCambio[seleccion.cambio], seleccion.choques.length && 'Se cruza con algo']
         .filter(Boolean).join(' · ')}
     </span>}
-    <h2>{seleccion.nombre || seleccion.tipo || 'Elemento IFC'}</h2>
-    <p className="mono">{seleccion.globalId}</p>
-    {(seleccion.tipo || seleccion.nivel) && <p>{[seleccion.tipo, seleccion.nivel].filter(Boolean).join(' · ')}</p>}
-    {seleccion.choques.length > 0 && <ul>{seleccion.choques.map((texto, index) => <li key={index}>{texto}</li>)}</ul>}
+    <h4>{seleccion.nombre || tipoObjeto(seleccion.tipo)}</h4>
+    <p>{[tipoObjeto(seleccion.tipo), seleccion.nivel].filter(Boolean).join(' · ')}</p>
+    {seleccion.choques.length > 0 && <ul>{seleccion.choques.map((texto, index) => <li key={index}>{limpiar(texto)}</li>)}</ul>}
   </>
 }
 
@@ -86,6 +86,7 @@ export function ModelViewer({ revisionId, token, mode, enlaces, foco, alCrear }:
   const [estado, setEstado] = useState<Estado>({ fase: 'cargando', texto: 'Preparando el modelo…' })
   const [seleccion, setSeleccion] = useState<Seleccion | null>(null)
   const [intento, setIntento] = useState(0)
+  const [translucido, setTranslucido] = useState(false)
   // Supabase renueva el token cada hora: se usa el último sin volver a descargar el modelo.
   const ultimoToken = useRef(token)
   useEffect(() => { ultimoToken.current = token }, [token])
@@ -101,6 +102,8 @@ export function ModelViewer({ revisionId, token, mode, enlaces, foco, alCrear }:
       visor.current = null
     }
   }, [alCrear])
+
+  useEffect(() => { visor.current?.verTranslucido(translucido) }, [translucido])
 
   useEffect(() => {
     if (estado.fase === 'listo' && foco) visor.current?.enfocar([foco])
@@ -118,7 +121,7 @@ export function ModelViewer({ revisionId, token, mode, enlaces, foco, alCrear }:
         ? { ...enlaces, estado: 'lista' }
         : await buildBranchApi.revisionModel(revisionId, ultimoToken.current, control.signal)
       if (modelo.estado === 'error') {
-        setEstado({ fase: 'error', texto: 'El motor no pudo procesar este IFC. Revisa el error de la revisión y vuelve a subirlo.' })
+        setEstado({ fase: 'error', texto: 'No pudimos leer este archivo. Revisa el mensaje en Correcciones y vuelve a entregarlo.' })
         return
       }
       if (modelo.estado !== 'lista') {
@@ -159,12 +162,16 @@ export function ModelViewer({ revisionId, token, mode, enlaces, foco, alCrear }:
     setIntento((valor) => valor + 1)
   }
 
-  return <div className="viewer-placeholder viewer-model" aria-busy={estado.fase === 'cargando'}>
+  return <div className="viewer-block">
+  <div className="viewer-placeholder viewer-model" aria-busy={estado.fase === 'cargando'}>
     <div className="viewer-canvas" ref={lienzo}
       title="Arrastra para girar, usa la rueda para acercar y haz clic en un elemento para ver sus datos" />
     {estado.fase === 'listo' && <>
-      {mode === 'cambios' && estado.geometria && <Leyenda geometria={estado.geometria} />}
       <div className="viewer-tools">
+        <button type="button" className="button button-translucido" aria-pressed={translucido}
+          title="Permite ver a través del edificio" onClick={() => setTranslucido(!translucido)}>
+          <Blend size={18} /> {translucido ? 'Ver sólido' : 'Ver translúcido'}
+        </button>
         <button type="button" className="button button-icon" aria-label="Encuadrar el modelo" title="Encuadrar el modelo"
           onClick={() => visor.current?.encuadrar()}><Crosshair size={18} /></button>
       </div>
@@ -175,8 +182,8 @@ export function ModelViewer({ revisionId, token, mode, enlaces, foco, alCrear }:
     </div>}
     {estado.fase === 'procesando' && <div className="viewer-caption">
       <span className="pill amber">En procesamiento</span>
-      <h2>El motor está analizando el IFC</h2>
-      <p role="status">El modelo aparecerá aquí en cuanto termine el análisis.</p>
+      <h2>Estamos leyendo el archivo</h2>
+      <p role="status">El modelo aparecerá aquí en un momento.</p>
     </div>}
     {estado.fase === 'error' && <div className="viewer-caption">
       <span className="pill">Sin modelo</span>
@@ -184,11 +191,12 @@ export function ModelViewer({ revisionId, token, mode, enlaces, foco, alCrear }:
       <p role="alert">{estado.texto}</p>
       <button type="button" className="button button-outline" onClick={reintentar}><RotateCcw size={16} /> Reintentar</button>
     </div>}
-    {estado.fase === 'listo' && (seleccion || estado.origen === 'cajas') && <div className="viewer-caption">
-      {seleccion ? <Ficha seleccion={seleccion} /> : <>
-        <span className="pill amber">Vista aproximada</span>
-        <p>No se pudo leer la geometría del IFC en el navegador; se muestran las cajas que calculó el motor.</p>
-      </>}
-    </div>}
+  </div>
+  {estado.fase === 'listo' && <div className="viewer-below">
+    {mode === 'cambios' && estado.geometria && <Leyenda geometria={estado.geometria} />}
+    {seleccion ? <div className="viewer-detail" aria-live="polite"><Ficha seleccion={seleccion} /></div>
+      : <p className="record-muted">Arrastra para girar y toca un objeto para saber qué es.</p>}
+    {estado.origen === 'cajas' && <p className="record-muted">Vista aproximada: cada objeto se muestra como una caja.</p>}
+  </div>}
   </div>
 }

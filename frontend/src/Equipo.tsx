@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Copy, Mail, Trash2, UserPlus, X } from 'lucide-react'
 import { buildBranchApi, type Invitation, type ProjectMember } from './lib/api'
 import { roleName } from './DesignShell'
+import { disciplina as especialidad } from './lib/palabras'
 
 const ROLES = ['coordinador', 'colaborador', 'lector']
 const DISCIPLINAS = ['arquitectura', 'estructuras', 'hidrosanitarias', 'electricas', 'mecanicas', 'coordinacion']
@@ -134,7 +135,7 @@ export function Equipo({ projectId, token, role, accountId, archived }: {
       <label>Rol<select name="rol" defaultValue="colaborador">
         {roles.map((item) => <option key={item} value={item}>{roleName(item)}</option>)}
       </select></label>
-      <label>Disciplina<input name="disciplina" list="disciplinas" required maxLength={50} /></label>
+      <label>Especialidad<input name="disciplina" list="disciplinas" required maxLength={50} /></label>
       <button className="button button-primary" disabled={busy}><UserPlus size={17} /> Invitar</button>
     </form>}
     <datalist id="disciplinas">{DISCIPLINAS.map((item) => <option key={item} value={item} />)}</datalist>
@@ -143,7 +144,7 @@ export function Equipo({ projectId, token, role, accountId, archived }: {
       const editable = isOwner && member.usuario_id !== accountId
       return <li key={`${member.usuario_id}/${member.rol}/${member.disciplina}`}>
         <div><strong>{member.nombre}</strong>
-          <p>{member.correo} · {member.disciplina}{member.empresa && ` · ${member.empresa}`}</p></div>
+          <p>{member.correo} · {especialidad(member.disciplina)}{member.empresa && ` · ${member.empresa}`}</p></div>
         {editable ? <div className="member-actions">
           <select aria-label={`Rol de ${member.nombre}`} defaultValue={member.rol} disabled={busy}
             onChange={(event) => void run(async () => {
@@ -175,7 +176,7 @@ export function Equipo({ projectId, token, role, accountId, archived }: {
       <h3>Invitaciones pendientes</h3>
       <ul className="member-list">{invitations.map((invitation) => <li key={invitation.id}>
         <div><strong><Mail size={15} aria-hidden="true" /> {invitation.correo}</strong>
-          <p>{roleName(invitation.rol)} · {invitation.disciplina}</p></div>
+          <p>{roleName(invitation.rol)} · {especialidad(invitation.disciplina)}</p></div>
         <div className="member-actions">
           <button type="button" className="button button-outline" onClick={() => void copy(invitation)}>
             <Copy size={16} /> Copiar enlace

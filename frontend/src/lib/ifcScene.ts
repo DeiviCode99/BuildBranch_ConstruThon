@@ -120,6 +120,7 @@ export class VisorIfc {
   private destruido = false
   private readonly capas = new Map<Capa, Object3D[]>()
   private siguiendo = false // evita el eco al sincronizar dos cámaras
+  private translucido = false
   alMoverCamara: ((camara: Camara) => void) | null = null
 
   constructor(
@@ -222,6 +223,23 @@ export class VisorIfc {
     this.encuadrar()
     this.enfocar(escena.ids, false)
     return true
+  }
+
+  /** Vuelve translúcido lo que no cambió, para ver a través del edificio. */
+  verTranslucido(valor: boolean) {
+    this.translucido = valor
+    for (const [clave, material] of this.materiales) this.ajustarOpacidad(clave, material)
+    this.pedirCuadro()
+  }
+
+  private ajustarOpacidad(clave: string, material: MeshLambertMaterial) {
+    // los colores de cambios y cruces se quedan sólidos
+    if (!/^(ifc-|version-base$|base$|contexto$)/.test(clave)) return
+    const original = material.userData.opacidad as number
+    material.opacity = this.translucido ? Math.min(original, clave === 'base' ? 0.14 : 0.36) : original
+    material.transparent = material.opacity < 0.99
+    material.depthWrite = !material.transparent
+    material.needsUpdate = true
   }
 
   mostrarCapa(nombre: Capa, visible: boolean) {
@@ -393,6 +411,8 @@ export class VisorIfc {
       material = new MeshLambertMaterial({
         color, side: DoubleSide, transparent: transparente, opacity: opacidad, depthWrite: !transparente,
       })
+      material.userData.opacidad = opacidad
+      this.ajustarOpacidad(clave, material)
       this.materiales.set(clave, material)
     }
     return material

@@ -3,7 +3,7 @@ import { ArrowRight, Bell, Building2, Check, MessageCircle, Plus, Search, Send, 
 import {
   buildBranchApi, type AssistantMessage, type AssistantReference, type Notice, type Project,
 } from './lib/api'
-import { getSupabaseClient } from './lib/supabase'
+import { disciplina, limpiar } from './lib/palabras'
 
 const dateFormat = new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium' })
 
@@ -45,7 +45,7 @@ export function ProjectsHome({ projects, loading, error, openProject, createProj
 
   return <main className="projects-home">
     <section className="page-intro">
-      <div><h1>Mis proyectos</h1><p>Selecciona un proyecto para revisar sus propuestas, conflictos y versiones.</p></div>
+      <div><h1>Mis proyectos</h1><p>Entra a un proyecto para ver su modelo oficial y lo que el equipo está proponiendo.</p></div>
       <label className="search-field"><Search size={19} aria-hidden="true" />
         <input type="search" aria-label="Buscar proyecto o disciplina" placeholder="Buscar proyecto o disciplina…" value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>
@@ -59,12 +59,12 @@ export function ProjectsHome({ projects, loading, error, openProject, createProj
           <header>
             <span className="tile-icon"><Building2 size={24} aria-hidden="true" /></span>
             <div><h2>{project.nombre}</h2>
-              <p className="mono">{project.version_principal_id ? 'Versión principal registrada' : 'Sin versión principal'}</p>
+              <p className="mono">{project.version_principal_id ? 'Con modelo oficial' : 'Todavía sin modelo'}</p>
             </div>
             <span className="pill">{roleName(project.mi_rol)}</span>
           </header>
           {project.descripcion && <p>{project.descripcion}</p>}
-          {project.mi_disciplina && <p className="mono">Disciplina · {project.mi_disciplina}</p>}
+          {project.mi_disciplina && <p className="record-muted">Tu especialidad: {disciplina(project.mi_disciplina)}</p>}
           <footer>
             {project.creado_en && <time dateTime={project.creado_en}>Creado {dateFormat.format(new Date(project.creado_en))}</time>}
             <button className="button button-primary" onClick={() => openProject(project.id)}>Abrir proyecto <ArrowRight size={17} /></button>
@@ -72,48 +72,6 @@ export function ProjectsHome({ projects, loading, error, openProject, createProj
         </article>)}
       </section>}
   </main>
-}
-
-const activityLabels: Record<string, string> = {
-  crear_proyecto: 'Proyecto creado',
-  editar_proyecto: 'Configuración actualizada',
-  subir_version_inicial: 'Versión inicial registrada',
-  crear_propuesta: 'Propuesta registrada',
-  subir_revision: 'Revisión registrada',
-  aprobar_propuesta: 'Propuesta aprobada',
-  decidir: 'Decisión sobre una propuesta',
-  resolver_conflicto: 'Conflicto resuelto',
-  invitar: 'Invitación enviada',
-  aceptar_invitacion: 'Se unió una persona',
-  cancelar_invitacion: 'Invitación cancelada',
-  cambiar_rol: 'Rol actualizado',
-  cambiar_disciplina: 'Disciplina actualizada',
-  quitar_miembro: 'Persona retirada del proyecto',
-}
-
-export function ProjectActivity({ projectId, compact = false }: { projectId: string; compact?: boolean }) {
-  const [items, setItems] = useState<{ id: number; accion: string; fecha: string }[] | null>(null)
-  const [error, setError] = useState(false)
-  useEffect(() => {
-    const client = getSupabaseClient()
-    if (!client) return
-    const controller = new AbortController()
-    void client.from('actividad').select('id,accion,fecha').eq('proyecto_id', projectId)
-      .order('fecha', { ascending: false }).limit(compact ? 3 : 50)
-      .abortSignal(controller.signal).then(({ data, error: reason }) => {
-        if (controller.signal.aborted) return
-        if (reason) setError(true)
-        else setItems(data)
-      })
-    return () => controller.abort()
-  }, [projectId, compact])
-  if (error) return <p role="alert">No se pudo consultar la actividad del proyecto.</p>
-  if (!items) return <p role="status">Cargando actividad…</p>
-  if (!items.length) return <p className="records-empty">No hay movimientos registrados.</p>
-  return <ul className="member-list">{items.map((item) => <li key={item.id}>
-    <strong>{activityLabels[item.accion] ?? item.accion.replaceAll('_', ' ')}</strong>
-    <time dateTime={item.fecha}>{dateFormat.format(new Date(item.fecha))}</time>
-  </li>)}</ul>
 }
 
 export function ProjectSettings({ project, token, onSaved, onDeleted }: {
@@ -221,9 +179,9 @@ export function Notices({ token }: { token: string }) {
       {!error && !items && <p role="status">Cargando avisos…</p>}
       {items?.length === 0 && <p>Todavía no tienes avisos.</p>}
       {items?.some((item) => !item.leido) && <button className="button button-outline" disabled={busy} onClick={markRead}><Check size={16} /> Marcar como leídos</button>}
-      <ul>{items?.map((item) => <li key={item.id}><strong>{item.titulo}</strong>
+      <ul>{items?.map((item) => <li key={item.id}><strong>{limpiar(item.titulo)}</strong>
         {!item.leido && <span className="pill">Nuevo</span>}
-        {item.texto && <p>{item.texto}</p>}
+        {item.texto && <p>{limpiar(item.texto)}</p>}
       </li>)}</ul>
     </section>}
   </div>
@@ -289,7 +247,7 @@ export function Assistant({ projectId, token, openReference }: {
       </header>
       <div className="assistant-log" role="log" ref={log}>
         {loading && <p role="status">Cargando conversación…</p>}
-        {!loading && !error && !messages.length && <p>Pregunta por una propuesta, un choque o una versión del proyecto.</p>}
+        {!loading && !error && !messages.length && <p>Pregúntame, por ejemplo: «¿Qué falta por publicar?»</p>}
         {messages.map((message) => <article className={`message message-${message.rol}`} key={message.id}>
           <strong>{message.rol === 'usuario' ? 'Tú' : 'Asistente'}</strong>
           <MessageText text={message.texto} />

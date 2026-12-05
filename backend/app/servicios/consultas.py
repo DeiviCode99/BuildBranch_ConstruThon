@@ -76,7 +76,24 @@ def consultar_versiones(db: Client, proyecto_id: UUID) -> list[Version]:
         .data
     )
 
-    return [Version.model_validate(fila) for fila in filas]
+    # Una versión salió de la revisión de una propuesta, o de la fusión de una
+    origen = {}
+    ids = [fila["revision_id"] for fila in filas]
+    for lote in batched(ids, 100):
+        revisiones = (
+            db.table("revisiones")
+            .select("id, propuesta_id, fusion_de")
+            .in_("id", list(lote))
+            .execute()
+            .data
+        )
+        for revision in revisiones:
+            origen[revision["id"]] = revision.get("propuesta_id") or revision.get("fusion_de")
+
+    return [
+        Version.model_validate({**fila, "propuesta_id": origen.get(fila["revision_id"])})
+        for fila in filas
+    ]
 
 
 def listar_choques(

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.motor.diferencias import Cambio
-from app.motor.modelo import Caja, ElementoIfc
+from app.motor.modelo import Caja, ElementoIfc, distancia, nombre_visible
 
 TOLERANCIA_M = 0.010  # menos de 10 mm de solape se considera contacto, no choque
 GRAVE_M = 0.050  # más de 50 mm de penetración es severidad alta
@@ -65,12 +65,15 @@ def _choque_espacial(
         regla=regla,
         severidad="alta" if metros > GRAVE_M else "media",
         propiedades={
+            "elemento": elemento.etiqueta,
             "con": otro.global_id,
             "con_etiqueta": otro.etiqueta,
             "penetracion_mm": mm,
             "zona": _zona(elemento.bbox, otro.bbox),
         },
-        explicacion=explicacion.format(elemento=elemento.etiqueta, otro=otro.etiqueta, mm=mm),
+        explicacion=explicacion.format(
+            elemento=elemento.etiqueta, otro=otro.etiqueta, cuanto=distancia(metros)
+        ),
     )
 
 
@@ -100,7 +103,7 @@ def interferencias(
                     elemento,
                     otro,
                     "interferencia",
-                    "{elemento} se cruza con {otro}: se meten {mm} mm uno dentro del otro.",
+                    "{elemento} se cruza con {otro} (se meten {cuanto}).",
                 )
             )
     return sorted(choques, key=lambda c: (c.global_id, c.propiedades["con"]))
@@ -108,8 +111,7 @@ def interferencias(
 
 def _etiqueta_de(cambio: Cambio) -> str:
     datos = cambio.propiedades["despues"] or cambio.propiedades["antes"]
-    nombre = datos.get("nombre") or datos.get("codigo") or cambio.global_id
-    return f"{nombre} ({datos.get('tipo_ifc')})"
+    return nombre_visible(datos.get("nombre"), datos.get("codigo"), datos.get("tipo_ifc"))
 
 
 def cambia_geometria(cambio: Cambio) -> bool:
@@ -148,10 +150,14 @@ def entre_propuestas(
                 global_id=cambio.global_id,
                 regla="eliminado_modificado" if borrado else "mismo_elemento",
                 severidad="alta",
-                propiedades={"mi_cambio": cambio.tipo, "su_cambio": ajeno.tipo},
+                propiedades={
+                    "elemento": _etiqueta_de(cambio),
+                    "mi_cambio": cambio.tipo,
+                    "su_cambio": ajeno.tipo,
+                },
                 explicacion=(
-                    f"Las dos propuestas cambian {_etiqueta_de(cambio)} de forma distinta: "
-                    "al aprobar la segunda habrá que elegir con cuál quedarse."
+                    f"Otra propuesta también cambió {_etiqueta_de(cambio)}. Cuando se "
+                    "publique una de las dos, habrá que elegir cuál queda."
                 ),
             )
         )
@@ -168,7 +174,8 @@ def entre_propuestas(
                     elemento,
                     ajeno,
                     "interferencia_entre_propuestas",
-                    "{elemento} de esta propuesta se cruza con {otro} de la otra: {mm} mm.",
+                    "{elemento} se cruza con {otro}, que viene en otra propuesta "
+                    "(se meten {cuanto}).",
                 )
             )
     return sorted(choques, key=lambda c: (c.regla, c.global_id, c.propiedades.get("con", "")))

@@ -88,12 +88,12 @@ def _cargar(db: Client, proyecto_id: UUID, propuesta_id: UUID) -> _Contexto:
         .order("numero", desc=True)
     )
     if rama is None or rama["estado"] != "lista":
-        raise _conflicto("La última revisión todavía no está lista para compararse")
+        raise _conflicto("Todavía estamos revisando el último archivo entregado")
 
     def version(version_id: str) -> dict:
         fila = _una(db.table("versiones").select("id, numero, revision_id").eq("id", version_id))
         if fila is None:
-            raise _conflicto("No se encontró una de las versiones principales de la propuesta")
+            raise _conflicto("No se encontró una de las versiones del modelo oficial")
         return fila
 
     principal = version(proyecto["version_principal_id"])
@@ -110,7 +110,9 @@ def _cargar(db: Client, proyecto_id: UUID, propuesta_id: UUID) -> _Contexto:
     repo = Repositorio(db)
     modelos = {nombre: repo.elementos(fila["id"]) for nombre, fila in revisiones.items()}
     if not all(modelos.values()):
-        raise _conflicto("Hay una versión sin elementos procesados; reprocésala e intenta de nuevo")
+        raise _conflicto(
+            "Hay un archivo que no se terminó de leer; vuelve a procesarlo e intenta de nuevo"
+        )
 
     resoluciones = (
         db.table("resoluciones")
@@ -188,19 +190,19 @@ def resolver(db: Client, miembro: Miembro, propuesta_id: UUID, datos: Resolucion
     if not _puede_decidir(miembro, contexto.propuesta):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
-            "Solo el propietario o un coordinador (que no sea el autor) eligen la versión",
+            "Solo el propietario o un coordinador (que no sea el autor) eligen qué se queda",
         )
     if contexto.propuesta["estado"] not in ESTADOS_ACTIVOS:
         raise _conflicto("La propuesta ya fue decidida")
     visto = (str(datos.revision_id), str(datos.version_principal_id))
     if visto != (contexto.revisiones["rama"]["id"], contexto.version_principal["id"]):
-        raise _conflicto("La propuesta o la versión principal cambiaron; vuelve a revisarlas")
+        raise _conflicto("La propuesta o el modelo oficial cambiaron; vuelve a revisarlos")
     conflicto = next((c for c in contexto.analisis.conflictos if c.clave == datos.clave), None)
     if conflicto is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ese conflicto ya no existe")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Esa decisión ya no hace falta")
     if datos.eleccion not in conflicto.opciones:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "Esa opción no aplica a este conflicto"
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Esa opción no aplica en este caso"
         )
 
     db.table("resoluciones").upsert(
@@ -241,8 +243,8 @@ def _generar(
     if plan.pendientes:
         cuantos = len(plan.pendientes)
         raise _conflicto(
-            f"Falta elegir con qué versión quedarse en {cuantos} "
-            + ("conflicto" if cuantos == 1 else "conflictos")
+            f"Falta elegir qué se queda en {cuantos} "
+            + ("punto" if cuantos == 1 else "puntos")
         )
     cubeta = db.storage.from_(CUBETA)
     archivos = {
@@ -262,8 +264,8 @@ def _generar(
     except Exception as error:
         logger.exception("Falló la fusión de la propuesta %s", contexto.propuesta["id"])
         raise _conflicto(
-            "No se pudo generar el modelo fusionado. Sube una revisión hecha sobre la "
-            "versión principal actual."
+            "No se pudo juntar la propuesta con el modelo oficial. Entrega un archivo hecho "
+            "sobre la versión oficial actual."
         ) from error
 
     distintos = motor_conflictos.diferencias_con_lo_esperado(plan.esperado, elementos)
@@ -272,8 +274,8 @@ def _generar(
             (plan.esperado.get(g) or elementos[g]).etiqueta for g in distintos[:3]
         ]
         raise _conflicto(
-            "El modelo fusionado no quedó como se eligió en: " + ", ".join(nombres) + ". "
-            "Sube una revisión hecha sobre la versión principal actual."
+            "El resultado no quedó como se eligió en: " + ", ".join(nombres) + ". "
+            "Entrega un archivo hecho sobre la versión oficial actual."
         )
     return _Fusionado(ifc, elementos, comparar(contexto.modelos["principal"], elementos))
 

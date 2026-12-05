@@ -29,6 +29,7 @@ class Pieza:
     esquina: tuple[float, float, float]  # metros: esquina mínima
     tamano: tuple[float, float, float]  # metros: largo en x, y, z
     material: str
+    nivel: str = "Nivel 01"
 
 
 BASE = [
@@ -77,17 +78,26 @@ def escribir(piezas: list[Pieza], ruta: Path) -> None:
         "Edificio",
         ObjectPlacement=lugar((0, 0, 0), sitio.ObjectPlacement),
     )
-    nivel = raiz(
-        "IfcBuildingStorey",
-        "nivel",
-        "Nivel 01",
-        ObjectPlacement=lugar((0, 0, 0), edificio.ObjectPlacement),
+    raiz("IfcRelAggregates", "agrega-Sitio", RelatingObject=proyecto, RelatedObjects=[sitio])
+    raiz("IfcRelAggregates", "agrega-Edificio", RelatingObject=sitio, RelatedObjects=[edificio])
+    niveles = {
+        nombre: raiz(
+            "IfcBuildingStorey",
+            "nivel" if nombre == "Nivel 01" else nombre,
+            nombre,
+            ObjectPlacement=lugar((0, 0, 0), edificio.ObjectPlacement),
+        )
+        for nombre in dict.fromkeys(p.nivel for p in piezas)
+    }
+    raiz(
+        "IfcRelAggregates",
+        "agrega-Nivel 01",
+        RelatingObject=edificio,
+        RelatedObjects=list(niveles.values()),
     )
-    for padre, hijo in ((proyecto, sitio), (sitio, edificio), (edificio, nivel)):
-        raiz("IfcRelAggregates", f"agrega-{hijo.Name}", RelatingObject=padre, RelatedObjects=[hijo])
 
     materiales: dict[str, list] = {}
-    elementos = []
+    elementos: dict[str, list] = {nombre: [] for nombre in niveles}
     for pieza in piezas:
         dx, dy, dz = pieza.tamano
         perfil = f.createIfcRectangleProfileDef(
@@ -108,19 +118,20 @@ def escribir(piezas: list[Pieza], ruta: Path) -> None:
             pieza.clase,
             pieza.codigo,
             pieza.nombre,
-            ObjectPlacement=lugar(pieza.esquina, nivel.ObjectPlacement),
+            ObjectPlacement=lugar(pieza.esquina, niveles[pieza.nivel].ObjectPlacement),
             Representation=f.createIfcProductDefinitionShape(None, None, [forma]),
             Tag=pieza.codigo,
         )
-        elementos.append(elemento)
+        elementos[pieza.nivel].append(elemento)
         materiales.setdefault(pieza.material, []).append(elemento)
 
-    raiz(
-        "IfcRelContainedInSpatialStructure",
-        "contenidos",
-        RelatingStructure=nivel,
-        RelatedElements=elementos,
-    )
+    for nombre, nivel in niveles.items():
+        raiz(
+            "IfcRelContainedInSpatialStructure",
+            "contenidos" if nombre == "Nivel 01" else f"contenidos-{nombre}",
+            RelatingStructure=nivel,
+            RelatedElements=elementos[nombre],
+        )
     for nombre, usados in materiales.items():
         raiz(
             "IfcRelAssociatesMaterial",

@@ -103,7 +103,7 @@ def _choques(repo, revision, base_id, base, nuevo, cambios):
                     otra["autor_id"],
                     proyecto_id,
                     otra["propuesta_id"],
-                    f"{_cuantos(suyos)} con otra propuesta abierta",
+                    "Otra propuesta toca lo mismo que la tuya",
                     suyos,
                 )
             )
@@ -119,7 +119,7 @@ def _choques(repo, revision, base_id, base, nuevo, cambios):
                 revision["subida_por"],
                 proyecto_id,
                 revision["propuesta_id"],
-                f"{_cuantos(todos)} en la revisión {revision['numero']}",
+                _cuantos(todos),
                 todos,
             ),
         )
@@ -127,12 +127,12 @@ def _choques(repo, revision, base_id, base, nuevo, cambios):
 
 
 def _cuantos(choques) -> str:
-    """'2 conflictos potenciales' o, si nada cruza otra propuesta, '1 interferencia'."""
-    potenciales = [c for c in choques if c.regla != "interferencia"]
-    if potenciales:
-        n = len(potenciales)
-        return f"{n} conflicto potencial" if n == 1 else f"{n} conflictos potenciales"
-    return f"{len(choques)} interferencia" + ("" if len(choques) == 1 else "s")
+    """El título del aviso, según si otra propuesta está involucrada."""
+    n = sum(c.regla != "interferencia" for c in choques)
+    if n:
+        return f"Tu entrega coincide con otra propuesta en {n} " + ("punto" if n == 1 else "puntos")
+    n = len(choques)
+    return f"Tu entrega tiene {n} " + ("cruce por revisar" if n == 1 else "cruces por revisar")
 
 
 def _aviso(usuario_id, proyecto_id, propuesta_id, titulo, choques) -> dict:

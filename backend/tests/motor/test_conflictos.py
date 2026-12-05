@@ -79,7 +79,7 @@ def test_mismo_objeto_con_cambios_distintos_exige_elegir():
     assert conflicto.opciones == ("principal", "rama")
     assert conflicto.base["posicion"] != conflicto.principal["posicion"]
     assert conflicto.explicacion == (
-        "La versión principal lo movió 300 cm y esta propuesta lo movió 500 cm."
+        "En el modelo oficial ya se movió 3 m. En esta propuesta se movió 5 m."
     )
     assert plan.pendientes == ["mismo_elemento:A"]
 

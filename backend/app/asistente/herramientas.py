@@ -60,8 +60,8 @@ class ConsultasAsistente:
             datos = choque.model_dump(
                 mode="json", exclude={"revision_a_detalle", "revision_b_detalle"}
             )
-            elemento = choque.propiedades.get("elemento") or choque.global_id
-            tipo = "Interferencia" if choque.regla == "interferencia" else "Conflicto potencial"
+            elemento = choque.propiedades.get("elemento") or "un elemento"
+            tipo = "Cruce" if choque.regla == "interferencia" else "Coincidencia"
             datos["titulo"] = f"{tipo} en {elemento}"
             for campo, revision in (
                 ("revision_a", choque.revision_a_detalle),

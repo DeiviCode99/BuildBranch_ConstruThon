@@ -1,171 +1,148 @@
 import { useState } from 'react'
-import { Box, Eye } from 'lucide-react'
+import { Box } from 'lucide-react'
 import {
-  buildBranchApi, type Conflicto, type Eleccion, type ElementoResumen, type EstadoFusion, type VistaPrevia,
+  buildBranchApi, type Conflicto, type Eleccion, type ElementoResumen, type EstadoFusion,
 } from './lib/api'
-import { ModelViewer } from './ModelViewer'
-import { VisorConflicto } from './VisorConflicto'
+import { distancia, limpiar, medidas, nombreObjeto, separacion, tipoObjeto } from './lib/palabras'
 
-const tipos = {
-  mismo_elemento: 'Mismo objeto, cambios distintos',
-  eliminado_modificado: 'Eliminado contra modificado',
-  colision: 'Colisión',
-}
-
-const metros = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 3 })
-
-function medida(valor: number[] | null) {
-  return valor ? valor.map((v, i) => `${'XYZ'[i]} ${metros.format(v)}`).join(' · ') + ' m' : '—'
-}
-
-function propiedades(elemento: ElementoResumen) {
-  const planas: Record<string, string> = {}
-  for (const [grupo, datos] of Object.entries(elemento.propiedades ?? {})) {
-    for (const [nombre, valor] of Object.entries((datos ?? {}) as Record<string, unknown>)) {
-      if (nombre !== 'id') planas[`${grupo} · ${nombre}`] = String(valor)
+/** Las filas que distinguen una versión de otra, dichas sin coordenadas. */
+function filas(columnas: (ElementoResumen | null)[], referencia: ElementoResumen | null) {
+  const propiedades = (elemento: ElementoResumen) => {
+    const planas: Record<string, string> = {}
+    for (const datos of Object.values(elemento.propiedades ?? {})) {
+      for (const [nombre, valor] of Object.entries((datos ?? {}) as Record<string, unknown>)) {
+        if (nombre !== 'id') planas[nombre] = String(valor)
+      }
     }
+    return planas
   }
-  return planas
-}
-
-/** Las filas que distinguen una versión de otra. */
-function filas(columnas: (ElementoResumen | null)[]) {
-  const valor = (elemento: ElementoResumen | null, leer: (e: ElementoResumen) => string) =>
-    elemento ? leer(elemento) : 'No existe'
-  const todas = new Set(columnas.flatMap((e) => (e ? Object.keys(propiedades(e)) : [])))
+  const extra = new Set(columnas.flatMap((e) => (e ? Object.keys(propiedades(e)) : [])))
+  const lugar = (e: ElementoResumen) => {
+    if (!referencia?.posicion || !e.posicion) return '—'
+    const movido = separacion(referencia.posicion, e.posicion)
+    return movido < 0.01 ? 'Donde estaba' : `A ${distancia(movido)} de donde estaba`
+  }
   const campos: [string, (e: ElementoResumen) => string][] = [
-    ['Nombre', (e) => e.nombre ?? '—'], ['Tipo', (e) => e.tipo_ifc], ['Nivel', (e) => e.nivel ?? '—'],
-    ['Material', (e) => e.material ?? '—'], ['Posición', (e) => medida(e.posicion)],
-    ['Tamaño', (e) => medida(e.dimensiones)],
-    ...[...todas].map((clave): [string, (e: ElementoResumen) => string] => [clave, (e) => propiedades(e)[clave] ?? '—']),
+    ['Qué es', (e) => tipoObjeto(e.tipo_ifc)], ['Piso', (e) => e.nivel ?? '—'], ['Material', (e) => e.material ?? '—'],
+    ...(referencia ? [['Ubicación', lugar] as [string, (e: ElementoResumen) => string]] : []),
+    ['Tamaño', (e) => medidas(e.dimensiones)],
+    ...[...extra].map((clave): [string, (e: ElementoResumen) => string] => [clave, (e) => propiedades(e)[clave] ?? '—']),
   ]
-  return campos.map(([titulo, leer]) => ({ titulo, valores: columnas.map((e) => valor(e, leer)) }))
+  return campos.map(([titulo, leer]) => ({ titulo, valores: columnas.map((e) => (e ? leer(e) : 'No existe')) }))
     .filter((fila) => new Set(fila.valores).size > 1)
 }
 
-function textoOpcion(conflicto: Conflicto, opcion: Eleccion) {
+function opcionEnPalabras(conflicto: Conflicto, opcion: Eleccion, autor: string): [string, string] {
   if (conflicto.tipo === 'colision') {
-    if (opcion === 'principal') return 'Dejar el objeto de la principal (no se aplica este cambio de la propuesta)'
-    if (opcion === 'rama') return 'Dejar el de la propuesta (el de la principal vuelve a como estaba, o se quita si era nuevo)'
-    return 'Conservar ambos: no es una colisión real'
+    const nuevo = nombreObjeto(conflicto.rama)
+    const oficial = nombreObjeto(conflicto.principal)
+    if (opcion === 'principal') return [`Quedarnos con ${oficial}`, `${nuevo} no se agrega ni se mueve.`]
+    if (opcion === 'rama') return [`Quedarnos con ${nuevo}`, `${oficial} vuelve a como estaba antes, o se quita si era nuevo.`]
+    return ['Dejar los dos', 'Solo si en la obra no se chocan. Debes explicar por qué.']
   }
   if (conflicto.tipo === 'eliminado_modificado') {
-    const eliminado = opcion === 'principal' ? !conflicto.principal : !conflicto.rama
-    return `${eliminado ? 'Eliminarlo' : 'Conservarlo modificado'} (como en ${opcion === 'principal' ? 'la principal' : 'la propuesta'})`
+    if (!conflicto.rama) {
+      return opcion === 'principal' ? ['Conservarlo', 'Se queda como está en el modelo oficial.']
+        : ['Eliminarlo', `Se quita, como propone ${autor}.`]
+    }
+    return opcion === 'principal' ? ['Dejarlo eliminado', 'Se queda como está en el modelo oficial.']
+      : ['Recuperarlo', `Vuelve, como lo propone ${autor}.`]
   }
-  return opcion === 'principal' ? 'Quedarnos con la versión principal' : 'Quedarnos con la propuesta'
+  return opcion === 'principal' ? ['Como está en el modelo oficial', 'Este cambio de la propuesta no se aplica.']
+    : [`Como lo propone ${autor}`, 'Reemplaza lo que hay en el modelo oficial.']
 }
 
-function Tarjeta({ estado, conflicto, numero, token, alResolver }: {
-  estado: EstadoFusion; conflicto: Conflicto; numero: number; token: string
-  alResolver: (estado: EstadoFusion) => void
+const QUE_PASA: Record<Conflicto['tipo'], string> = {
+  mismo_elemento: 'Los dos cambiaron el mismo objeto',
+  eliminado_modificado: 'Uno lo eliminó y el otro lo cambió',
+  colision: 'Dos objetos ocupan el mismo espacio',
+}
+
+function Tarjeta({ estado, conflicto, autor, token, viendo, ver, alResolver }: {
+  estado: EstadoFusion; conflicto: Conflicto; autor: string; token: string
+  viendo: boolean; ver: () => void; alResolver: (estado: EstadoFusion) => void
 }) {
-  const [ver, setVer] = useState(false)
   const [eleccion, setEleccion] = useState<Eleccion | null>(conflicto.eleccion)
   const [motivo, setMotivo] = useState(conflicto.motivo ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const colision = conflicto.tipo === 'colision'
-  const principal = `Principal v${estado.version_principal_numero}`
   const columnas = colision ? [conflicto.rama, conflicto.principal] : [conflicto.base, conflicto.principal, conflicto.rama]
-  const titulos = colision ? ['Objeto de la propuesta', `Objeto en ${principal}`] : ['Antes', principal, 'Propuesta']
-  const cambiado = eleccion !== conflicto.eleccion || motivo !== (conflicto.motivo ?? '')
+  const titulos = colision ? ['Lo nuevo', 'Lo que ya está'] : ['Antes', 'Oficial', 'Propuesta']
 
-  async function guardar() {
-    if (!eleccion) return
-    if (eleccion === 'ambos' && !motivo.trim()) {
-      setError('Explica por qué no es una colisión real.')
-      return
-    }
+  async function guardar(valor: Eleccion) {
     setBusy(true)
     setError('')
     try {
-      alResolver(await buildBranchApi.resolveConflict(estado, token, conflicto.clave, eleccion, motivo))
+      alResolver(await buildBranchApi.resolveConflict(estado, token, conflicto.clave, valor, motivo))
     } catch (reason) {
+      setEleccion(conflicto.eleccion)
       setError(reason instanceof Error ? reason.message : 'No se pudo guardar la elección.')
     } finally {
       setBusy(false)
     }
   }
 
-  return <article className="record-card conflict-card" data-resolved={Boolean(conflicto.eleccion)}>
+  function elegir(opcion: Eleccion) {
+    setEleccion(opcion)
+    if (opcion !== 'ambos') void guardar(opcion)
+  }
+
+  return <article className="decision" data-resuelta={Boolean(conflicto.eleccion)}>
     <div className="record-heading">
-      <div><h4>Conflicto {numero} · {conflicto.titulo}</h4><p className="record-muted">{tipos[conflicto.tipo]}</p></div>
-      <span className="record-badge" data-status={conflicto.eleccion ? 'lista' : 'alta'}>
-        {conflicto.eleccion ? 'Resuelto' : 'Pendiente'}
-      </span>
-    </div>
-    <p>{conflicto.explicacion}</p>
-    <div className="table-scroll"><table className="conflict-table">
-      <thead><tr><th scope="col">Dato</th>{titulos.map((t) => <th scope="col" key={t}>{t}</th>)}</tr></thead>
-      <tbody>{filas(columnas).map((fila) => <tr key={fila.titulo}>
-        <th scope="row">{fila.titulo}</th>{fila.valores.map((v, i) => <td key={i}>{v}</td>)}
-      </tr>)}</tbody>
-    </table></div>
-    <button type="button" className="button button-outline" onClick={() => setVer(!ver)}>
-      <Box size={16} /> {ver ? 'Ocultar 3D' : 'Ver las dos versiones en 3D'}
-    </button>
-    {ver && <VisorConflicto estado={estado} conflicto={conflicto} token={token} />}
-    {estado.puede_resolver ? <fieldset className="conflict-choices" disabled={busy}>
-      <legend>¿Con cuál nos quedamos?</legend>
-      {conflicto.opciones.map((opcion) => <label key={opcion}>
-        <input type="radio" name={conflicto.clave} checked={eleccion === opcion} onChange={() => setEleccion(opcion)} />
-        {textoOpcion(conflicto, opcion)}
-      </label>)}
-      <label className="conflict-reason">Motivo{eleccion === 'ambos' ? ' (obligatorio)' : ' (opcional)'}
-        <textarea rows={2} maxLength={2000} value={motivo} onChange={(event) => setMotivo(event.target.value)} />
-      </label>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      <button type="button" className="button button-teal" disabled={!eleccion || !cambiado} onClick={() => void guardar()}>
-        {busy ? 'Guardando…' : 'Guardar elección'}
+      <div><p className="record-muted">{QUE_PASA[conflicto.tipo]}</p><h4>{limpiar(conflicto.titulo)}</h4></div>
+      <button type="button" className="button button-ver" aria-pressed={viendo} onClick={ver}>
+        <Box size={16} /> {viendo ? 'Mostrándose en el 3D' : 'Verlo en el 3D'}
       </button>
+    </div>
+    <p>{limpiar(conflicto.explicacion)}</p>
+    {estado.puede_resolver ? <fieldset className="opciones" disabled={busy}>
+      <legend>¿Qué se queda?</legend>
+      {conflicto.opciones.map((opcion) => {
+        const [titulo, detalle] = opcionEnPalabras(conflicto, opcion, autor)
+        const elegida = eleccion === opcion
+        return <button key={opcion} type="button" className="opcion" data-opcion={opcion} aria-pressed={elegida} onClick={() => elegir(opcion)}>
+          <strong>{elegida && conflicto.eleccion === opcion ? '✓ ' : ''}{titulo}</strong><span>{detalle}</span>
+        </button>
+      })}
+      {eleccion === 'ambos' && <>
+        <label>¿Por qué no se chocan?
+          <textarea rows={2} maxLength={2000} value={motivo} onChange={(event) => setMotivo(event.target.value)} />
+        </label>
+        <button type="button" className="button button-teal" disabled={!motivo.trim()} onClick={() => void guardar('ambos')}>
+          {busy ? 'Guardando…' : 'Dejar los dos'}
+        </button>
+      </>}
+      {busy && <p role="status">Guardando…</p>}
     </fieldset> : conflicto.eleccion
-      ? <p><strong>Elegido:</strong> {textoOpcion(conflicto, conflicto.eleccion)}{conflicto.motivo && ` — ${conflicto.motivo}`}</p>
-      : <p className="record-muted">El propietario o un coordinador debe elegir.</p>}
+      ? <p><strong>Se eligió:</strong> {opcionEnPalabras(conflicto, conflicto.eleccion, autor)[0]}{conflicto.motivo && ` — ${conflicto.motivo}`}</p>
+      : <p className="record-muted">Esto lo elige el propietario o un coordinador.</p>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <details className="mas-detalles">
+      <summary>Comparar los datos</summary>
+      <div className="table-scroll"><table className="conflict-table">
+        <thead><tr><th scope="col">Dato</th>{titulos.map((t) => <th scope="col" key={t}>{t}</th>)}</tr></thead>
+        <tbody>
+          {colision && <tr><th scope="row">Nombre</th>{columnas.map((e, i) => <td key={i}>{nombreObjeto(e)}</td>)}</tr>}
+          {filas(columnas, colision ? null : conflicto.base).map((fila) => <tr key={fila.titulo}>
+            <th scope="row">{fila.titulo}</th>{fila.valores.map((v, i) => <td key={i}>{v}</td>)}
+          </tr>)}
+        </tbody>
+      </table></div>
+    </details>
   </article>
 }
 
-/** Qué impide fusionar la propuesta y cómo resolverlo. */
-export function Conflictos({ estado, token, alCambiar }: {
-  estado: EstadoFusion; token: string; alCambiar: (estado: EstadoFusion) => void
+/** Lo que hay que elegir antes de poder publicar. */
+export function Conflictos({ estado, autor, token, viendo, ver, alCambiar }: {
+  estado: EstadoFusion; autor: string; token: string
+  viendo: string | null; ver: (clave: string) => void; alCambiar: (estado: EstadoFusion) => void
 }) {
-  const [previa, setPrevia] = useState<VistaPrevia | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const total = estado.conflictos.length
-
-  if (!estado.requiere_fusion) {
-    return <p className="records-empty">La versión principal no ha cambiado desde que nació la propuesta: no hay conflictos.</p>
+  if (!estado.conflictos.length) {
+    return <p className="record-muted">No hay nada que elegir. Al publicar se conserva todo lo que ya está en el modelo oficial.</p>
   }
-
-  async function previsualizar() {
-    setBusy(true)
-    setError('')
-    try {
-      setPrevia(await buildBranchApi.previewMerge(estado.propuesta_id, token))
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'No se pudo generar la vista previa.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <div className="records-list">
-    <p className={estado.pendientes ? 'form-error' : 'form-notice'} role="status">
-      {!total ? `Sin conflictos: se puede fusionar con la v${estado.version_principal_numero} y se conservan los cambios de ambas.`
-        : estado.pendientes ? `${estado.pendientes} de ${total} conflictos sin resolver. No se puede aprobar todavía.`
-          : 'Todos los conflictos tienen una elección. Revisa el resultado antes de aprobar.'}
-    </p>
-    {estado.conflictos.map((conflicto, index) => <Tarjeta
-      key={`${estado.rama_revision_id}/${estado.version_principal_id}/${conflicto.clave}`}
-      estado={estado} conflicto={conflicto} numero={index + 1} token={token}
-      alResolver={(nuevo) => { setPrevia(null); alCambiar(nuevo) }} />)}
-    {!estado.pendientes && <>
-      <button type="button" className="button button-outline" disabled={busy} onClick={() => void previsualizar()}>
-        <Eye size={16} /> {busy ? 'Fusionando…' : 'Previsualizar el modelo fusionado'}
-      </button>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {previa && <ModelViewer key={previa.ifc_url} revisionId={estado.rama_revision_id} enlaces={previa} token={token} mode="cambios" />}
-    </>}
-  </div>
+  return <div className="records-list">{estado.conflictos.map((conflicto) => <Tarjeta
+    key={`${estado.rama_revision_id}/${estado.version_principal_id}/${conflicto.clave}`}
+    estado={estado} conflicto={conflicto} autor={autor} token={token}
+    viendo={viendo === conflicto.clave} ver={() => ver(conflicto.clave)} alResolver={alCambiar} />)}</div>
 }

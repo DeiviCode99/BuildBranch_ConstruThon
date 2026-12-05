@@ -53,6 +53,8 @@ export interface ProjectVersion {
   revision_id: string
   aprobada_por?: string | null
   aprobada_en: string
+  /** La propuesta que se publicó como esta versión. */
+  propuesta_id?: string | null
 }
 
 export interface ProposalCreated {
