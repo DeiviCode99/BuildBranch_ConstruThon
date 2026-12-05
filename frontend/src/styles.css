@@ -165,6 +165,19 @@ svg { flex-shrink: 0; }
 .viewer-caption { z-index: 1; display: grid; gap: 5px; max-width: 330px; padding: 12px;
   border: 1px solid var(--line); border-radius: 11px; background: #ffffffeb; backdrop-filter: blur(8px); }
 .viewer-caption .button { justify-self: start; margin-top: 6px; }
+/* Visor 3D con el modelo IFC: reutiliza el marco de .viewer-placeholder */
+.viewer-canvas { position: absolute; inset: 0; touch-action: none; }
+.viewer-canvas canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.viewer-canvas canvas:active { cursor: grabbing; }
+.viewer-tools { position: absolute; top: 12px; right: 12px; z-index: 1; display: flex; gap: 6px; }
+.viewer-legend { position: absolute; top: 12px; left: 12px; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px;
+  max-width: calc(100% - 76px); margin: 0; padding: 0; list-style: none; }
+.viewer-legend .pill { gap: 6px; border: 1px solid var(--line); background: #ffffffeb; color: #272931; }
+.viewer-caption .pill { gap: 6px; }
+.viewer-caption ul { display: grid; gap: 4px; margin: 0; padding-left: 18px; }
+.viewer-caption .mono { overflow-wrap: anywhere; }
+.viewer-swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.record-detail-section .viewer-placeholder { border: 1px solid var(--line); border-radius: 11px; }
 .connection { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: .875rem; }
 .connection i { width: 8px; height: 8px; border-radius: 50%; background: #a98966; }
 .connection i[data-health="online"] { background: var(--teal); }

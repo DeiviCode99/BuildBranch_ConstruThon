@@ -128,6 +128,15 @@ export interface AssistantMessage {
   referencias: AssistantReference[]
 }
 
+/** Enlaces firmados (vencen en unos minutos) al IFC y a geometria.json de una revisión. */
+export interface RevisionModel {
+  revision_id: string
+  estado: string
+  ifc_url: string
+  geometria_url: string | null
+  vence_en_segundos: number
+}
+
 const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '')
 
 export class ApiError extends Error {
@@ -218,6 +227,8 @@ export const buildBranchApi = {
     request<Clash[]>('/proyectos/' + projectId + '/choques', token),
   versions: (projectId: string, token: string) =>
     request<ProjectVersion[]>('/proyectos/' + projectId + '/versiones', token),
+  revisionModel: (revisionId: string, token: string, signal?: AbortSignal) =>
+    request<RevisionModel>('/revisiones/' + revisionId + '/modelo', token, { signal }),
   comments: (projectId: string, token: string, proposalId: string) =>
     request<ProjectComment[]>('/proyectos/' + projectId + '/comentarios?propuesta_id=' + encodeURIComponent(proposalId), token),
   createComment: (projectId: string, token: string, proposalId: string, texto: string) =>
