@@ -68,7 +68,10 @@ Todas exigen sesión (token de Supabase Auth). Errores: 401 sin sesión, 403 sin
 | `GET /proyectos/{proyecto_id}/propuestas` | Miembros |
 | `GET /propuestas/{propuesta_id}` | Miembros |
 | `POST /propuestas/{propuesta_id}/revisiones` | El autor |
-| `POST /propuestas/{propuesta_id}/decision` | Propietario, coordinador; nunca el autor |
+| `POST /propuestas/{propuesta_id}/decision` | Propietario, o coordinador que no sea el autor |
+| `DELETE /proyectos/{proyecto_id}/invitaciones/{invitacion_id}` | Propietario; coordinador solo colaboradores y lectores |
+| `GET /propuestas/{propuesta_id}/fusion` · `POST .../fusion/vista-previa` | Miembros |
+| `PUT /propuestas/{propuesta_id}/fusion/resoluciones` | Propietario, o coordinador que no sea el autor |
 | `GET /proyectos/{proyecto_id}/choques` | Miembros |
 | `GET /revisiones/{revision_id}/modelo` | Miembros |
 | `POST` · `GET /proyectos/{proyecto_id}/comentarios` | Comentar: todos menos el lector |
