@@ -20,7 +20,7 @@
 
 **Git para modelos BIM.** Proyecto del equipo para la ConstruThon (hackathon AEC).
 
-BuildBranch funciona como GitHub, pero para modelos IFC. Un propietario crea el proyecto e invita a las empresas con un rol. Cada empresa sube sus cambios como una **propuesta** que parte de la versión principal. La plataforma detecta qué cambió, avisa cuando dos propuestas **chocan** y el coordinador decide antes de aprobar.
+BuildBranch funciona como GitHub, pero para modelos IFC. Un propietario crea el proyecto e invita a las empresas con un rol. Cada empresa sube sus cambios como una **propuesta** que parte de la versión principal. La plataforma detecta qué cambió, avisa de los **conflictos potenciales** entre propuestas y, cuando hay un conflicto con la versión principal, pregunta **con cuál versión quedarse** y genera el modelo fusionado. Ver [cambios, conflictos y fusión](docs/conflictos-y-fusion.md).
 
 | En Git | Comando | En BuildBranch |
 |---|---|---|
@@ -28,9 +28,9 @@ BuildBranch funciona como GitHub, pero para modelos IFC. Un propietario crea el 
 | Rama | `git checkout -b` | Propuesta |
 | Commit | `git commit` | Revisión (cada IFC subido) |
 | `main` | `git switch main` | Versión principal (v1, v2…) |
-| Merge | `git merge` | Aprobar una propuesta |
-| Conflicto | `CONFLICT` | Choque entre propuestas |
-| Rebase | `git rebase` | Actualizar la base de una propuesta desactualizada |
+| Merge | `git merge` | Aprobar una propuesta (genera el IFC fusionado) |
+| Conflicto | `CONFLICT` | Mismo objeto cambiado, eliminado contra modificado o colisión |
+| Resolver | `ours` / `theirs` | Quedarse con la principal o con la propuesta |
 | Historial | `git log` / `git blame` | Versiones y registro de actividad |
 
 ### Así se ve un día en BuildBranch
@@ -55,7 +55,7 @@ gitGraph
   merge propuesta-instalaciones id: "Aprobada #2" tag: "v3"
 ```
 
-Estructuras e Instalaciones parten de la v1 y modifican la misma viga: BuildBranch marca el **choque** antes de aprobar nada. El coordinador aprueba Estructuras, que se convierte en la v2, y la propuesta de Instalaciones queda desactualizada. Su autor actualiza la base, sube una revisión que esquiva la viga y, al aprobarla, nace la v3.
+Estructuras e Instalaciones parten de la v1 y chocan en la misma viga: BuildBranch avisa del **conflicto potencial** antes de aprobar nada. El coordinador aprueba Estructuras, que se convierte en la v2. Al revisar Instalaciones el conflicto ya es real: elige con qué versión quedarse (o el autor sube una corrección) y, al aprobar, nace la v3 con los cambios de ambas.
 
 La arquitectura completa está en [`docs/arquitectura.pdf`](docs/arquitectura.pdf).
 
@@ -65,18 +65,15 @@ La arquitectura completa está en [`docs/arquitectura.pdf`](docs/arquitectura.pd
 
 | Parte | Carpeta | Estado |
 |---|---|---|
-| API (cuentas, proyectos, invitaciones, subidas, decisiones, consultas, avisos) | `backend/` | ✅ Lista, con 140 tests |
+| API (cuentas, proyectos, invitaciones, subidas, decisiones, fusión, avisos) | `backend/` | ✅ Lista, con 227 tests |
 | Base de datos (15 tablas, RLS, funciones atómicas) | `backend/supabase/` | ✅ Lista |
 | Asistente (Gemini o Claude, 5 consultas de solo lectura, historial privado) | `backend/app/asistente/` | ✅ Listo |
 | Frontend: acceso, proyectos, propuestas, choques, versiones, comentarios, avisos y asistente | `frontend/` | ✅ Primera versión |
 | Modelos IFC de prueba | `samples/` | ✅ Listos |
-| Motor IFC (lectura, diff y choques) | `backend/app/motor/` | 🔄 En construcción |
-| Visor 3D | `frontend/` | 🔄 En construcción |
-| Invitaciones desde la interfaz | `frontend/` | 🔄 La API ya existe; falta la pantalla |
+| Motor IFC (lectura, diff, conflictos y fusión) | `backend/app/motor/` | ✅ Primera versión |
+| Visor 3D (comparación y conflictos) | `frontend/` | ✅ Primera versión |
+| Equipo, invitaciones y roles | `frontend/` | ✅ Primera versión |
 | Despliegue (Azure + Vercel) | — | 🔄 En preparación |
-
-> [!NOTE]
-> Mientras el Motor IFC no esté listo, cada IFC subido queda en estado `error` con el mensaje "El procesamiento de IFC todavía no está disponible". Para probar aprobaciones antes de eso, mira el [paso 6 de la prueba completa](#probar-todo-de-punta-a-punta).
 
 ---
 
@@ -222,32 +219,13 @@ Todas entran con la clave que pusiste en `DEMO_CLAVE`.
 
 ## Probar todo de punta a punta
 
-Este recorrido usa las cuentas de demo y los IFC de `samples/`. Para estar con dos personas a la vez, usa una ventana normal y una de **incógnito**: cada una guarda su propia sesión.
+Sigue la [lista de comprobación](docs/checklist-comprobacion.md): equipo e invitaciones,
+comparación de modelos, los tres tipos de conflicto y la fusión, con los IFC de
+`samples/conflictos/`. Para estar con dos personas a la vez, usa una ventana normal y una de
+**incógnito**.
 
-1. **Entra como coordinador** (`coordinador@buildbranch.demo`) y abre **Edificio demo BuildBranch**.
-2. **Sube la versión inicial**: `samples/01-version-base.ifc`. Pasa a ser la **v1**.
-3. **En incógnito, entra como Arquitectura** y crea una propuesta con `samples/02-propuesta-sin-conflicto.ifc`.
-4. **Cierra sesión en incógnito, entra como Instalaciones** y crea otra propuesta con `samples/03-propuesta-con-conflicto.ifc`.
-5. **Vuelve al coordinador.** Deben aparecer las 2 propuestas, y en la campana, los avisos de "Nueva propuesta".
-6. **Simula el Motor IFC** (solo mientras no esté listo). Las revisiones quedaron en `error`, como se espera. En Supabase → SQL Editor:
-   ```sql
-   update public.revisiones set estado = 'lista', error = null where estado = 'error';
-   ```
-   > [!WARNING]
-   > Esto es solo para pruebas. Con el motor real, las revisiones pasan a `lista` solas y además se calculan los cambios y los choques entre `02` y `03`.
-7. **Revisa y decide como coordinador:**
-   - Comenta la propuesta de Arquitectura.
-   - Prueba a **pedir ajustes sin comentario**: debe exigirte el comentario.
-   - **Aprueba** la propuesta de Arquitectura: nace la **v2** en el historial de versiones.
-   - La propuesta de Instalaciones queda **desactualizada**, porque partía de la v1.
-8. **Vuelve a la ventana de Instalaciones**: en la campana debe aparecer "Tu propuesta #2 quedó desactualizada".
-9. **Pregúntale al asistente**, desde cualquier cuenta y dentro del proyecto:
-   - "¿Qué propuestas hay abiertas?"
-   - "¿Cuál es la versión principal y quién la aprobó?"
-   - "¿Hay choques registrados?"
-
-   Las respuestas citan propuestas y versiones reales del proyecto.
-10. **Comprueba las reglas:** como Arquitectura no puedes aprobar propuestas, y nadie puede aprobar su propia propuesta.
+Reglas de decisión: deciden el propietario o un coordinador; un coordinador no puede decidir
+sobre su propia propuesta y el propietario sí.
 
 <details>
 <summary><b>Probar la API sin la interfaz</b></summary>
@@ -272,7 +250,7 @@ El token dura 1 hora.
 **Backend**, desde `backend/` con el entorno activado:
 ```powershell
 ruff check --fix .   # estilo y orden de imports
-pytest               # 140 tests, no necesitan Supabase ni Gemini reales
+pytest               # 227 tests, no necesitan Supabase ni Gemini reales
 ```
 
 **Frontend**, desde `frontend/`:
@@ -330,7 +308,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
 | Al registrarse pide confirmar el correo | Usa las cuentas de demo o desactiva *Confirm email* en Supabase → Authentication → Sign In / Providers → Email |
 | El asistente responde "aún no está configurado" | Falta `GEMINI_API_KEY` en `backend/.env`. Reinicia la API |
 | El asistente responde que **alcanzó su cuota** | Límite del plan gratis de Gemini. Espera un momento o usa otra clave |
-| La revisión queda en `error` | Es lo esperado mientras el Motor IFC no esté listo. Ver el paso 6 de la prueba |
+| La revisión queda en `error` | Abre la propuesta para ver el motivo y usa "Reprocesar última revisión" |
 | `401` en todas las rutas | El token venció (dura 1 hora). Inicia sesión de nuevo |
 | `db push` dice "Remote migration versions not found" | Lo corriste desde la raíz. Hazlo desde `backend/`. **No** uses `migration repair` |
 | La CLI ignora una migración | El nombre debe ser `AAAAMMDDHHMMSS_nombre.sql`. Créala con `npx supabase migration new` |

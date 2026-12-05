@@ -35,13 +35,17 @@ function Muestra({ color }: { color: string }) {
 }
 
 function Leyenda({ geometria }: { geometria: Geometria }) {
-  const cuenta = (tipo: string) => geometria.elementos.filter((item) => item.cambio === tipo).length
+  const cuenta = (filtro: (item: Geometria['elementos'][number]) => boolean) => geometria.elementos.filter(filtro).length
+  const soloDatos = (item: Geometria['elementos'][number]) => item.clases?.join() === 'datos'
   const items = [
-    { nombre: 'Agregado', color: COLORES.agregado, total: cuenta('agregado') },
-    { nombre: 'Modificado', color: COLORES.modificado, total: cuenta('modificado') },
+    { nombre: 'Agregado', color: COLORES.agregado, total: cuenta((i) => i.cambio === 'agregado') },
+    { nombre: 'Movido o redimensionado', color: COLORES.modificado,
+      total: cuenta((i) => i.cambio === 'modificado' && !soloDatos(i)) },
+    { nombre: 'Solo datos', color: COLORES.datos, total: cuenta(soloDatos) },
     { nombre: 'Eliminado', color: COLORES.eliminado, total: geometria.eliminados.length },
-    { nombre: 'Choque', color: COLORES.choque, total: geometria.choques.length },
-  ]
+    { nombre: 'Posición anterior', color: COLORES.anterior, total: cuenta((i) => Boolean(i.antes_bbox)) },
+    { nombre: 'Interferencia', color: COLORES.choque, total: geometria.choques.length },
+  ].filter((item) => item.total > 0)
   return <ul className="viewer-legend" aria-label="Leyenda del modelo">
     {items.map((item) => <li key={item.nombre} className="pill">
       <Muestra color={item.color} />{item.nombre} · {item.total}
@@ -69,8 +73,13 @@ function Ficha({ seleccion }: { seleccion: Seleccion }) {
  * Visor 3D de una revisión. Pide los enlaces al backend, descarga el IFC y geometria.json,
  * y los dibuja. En modo "cambios" colorea lo agregado, modificado, eliminado y los choques.
  */
-export function ModelViewer({ revisionId, token, mode }: {
+export function ModelViewer({ revisionId, token, mode, enlaces, foco, alCrear }: {
   revisionId: string; token: string; mode: ModoVisor
+  /** Modelo que no es una revisión (la vista previa de una fusión). */
+  enlaces?: { ifc_url: string; geometria_url: string }
+  foco?: string | null
+  /** Para sincronizar la cámara de dos visores. */
+  alCrear?: (visor: VisorIfc | null) => void
 }) {
   const lienzo = useRef<HTMLDivElement>(null)
   const visor = useRef<VisorIfc | null>(null)
@@ -85,11 +94,17 @@ export function ModelViewer({ revisionId, token, mode }: {
     if (!lienzo.current) return
     const nuevo = new VisorIfc(lienzo.current, setSeleccion)
     visor.current = nuevo
+    alCrear?.(nuevo)
     return () => {
+      alCrear?.(null)
       nuevo.destruir()
       visor.current = null
     }
-  }, [])
+  }, [alCrear])
+
+  useEffect(() => {
+    if (estado.fase === 'listo' && foco) visor.current?.enfocar([foco])
+  }, [estado.fase, foco])
 
   useEffect(() => {
     const control = new AbortController()
@@ -99,7 +114,9 @@ export function ModelViewer({ revisionId, token, mode }: {
 
     async function cargar() {
       avisar('Preparando el modelo…')
-      const modelo = await buildBranchApi.revisionModel(revisionId, ultimoToken.current, control.signal)
+      const modelo = enlaces
+        ? { ...enlaces, estado: 'lista' }
+        : await buildBranchApi.revisionModel(revisionId, ultimoToken.current, control.signal)
       if (modelo.estado === 'error') {
         setEstado({ fase: 'error', texto: 'El motor no pudo procesar este IFC. Revisa el error de la revisión y vuelve a subirlo.' })
         return
@@ -135,7 +152,7 @@ export function ModelViewer({ revisionId, token, mode }: {
       control.abort()
       window.clearTimeout(espera)
     }
-  }, [revisionId, mode, intento])
+  }, [revisionId, mode, intento, enlaces])
 
   const reintentar = () => {
     setEstado({ fase: 'cargando', texto: 'Preparando el modelo…' })

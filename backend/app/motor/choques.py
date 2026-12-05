@@ -112,38 +112,55 @@ def _etiqueta_de(cambio: Cambio) -> str:
     return f"{nombre} ({datos.get('tipo_ifc')})"
 
 
+def cambia_geometria(cambio: Cambio) -> bool:
+    """Si el cambio puede crear una colisión: algo nuevo, movido o redimensionado."""
+    if cambio.tipo == "agregado":
+        return True
+    campos = cambio.propiedades.get("campos", [])
+    return cambio.tipo == "modificado" and bool({"posicion", "dimensiones"} & set(campos))
+
+
+def _geometria_nueva(cambios: list[Cambio], modelo: dict[str, ElementoIfc]) -> list[ElementoIfc]:
+    return [modelo[c.global_id] for c in cambios if cambia_geometria(c) and c.global_id in modelo]
+
+
 def entre_propuestas(
     mio: dict[str, ElementoIfc],
     mis_cambios: list[Cambio],
     otro: dict[str, ElementoIfc],
     otros_cambios: list[Cambio],
 ) -> list[Choque]:
-    """Conflictos con otra propuesta abierta: mismo elemento tocado o cambios que se cruzan."""
+    """Conflictos potenciales con otra propuesta abierta.
+
+    Hacer exactamente el mismo cambio no es conflicto, y solo colisiona lo que alguna
+    de las dos agregó o movió.
+    """
     suyos = {c.global_id: c for c in otros_cambios}
     choques: list[Choque] = []
 
     for cambio in mis_cambios:
-        if cambio.global_id in suyos:
-            choques.append(
-                Choque(
-                    global_id=cambio.global_id,
-                    regla="mismo_elemento",
-                    severidad="alta",
-                    propiedades={
-                        "mi_cambio": cambio.tipo,
-                        "su_cambio": suyos[cambio.global_id].tipo,
-                    },
-                    explicacion=(
-                        f"Las dos propuestas cambian {_etiqueta_de(cambio)}: "
-                        "si se aprueba una, la otra tendrá que ajustarse sobre ese elemento."
-                    ),
-                )
+        ajeno = suyos.get(cambio.global_id)
+        if ajeno is None or cambio.propiedades["despues"] == ajeno.propiedades["despues"]:
+            continue
+        borrado = "eliminado" in (cambio.tipo, ajeno.tipo)
+        choques.append(
+            Choque(
+                global_id=cambio.global_id,
+                regla="eliminado_modificado" if borrado else "mismo_elemento",
+                severidad="alta",
+                propiedades={"mi_cambio": cambio.tipo, "su_cambio": ajeno.tipo},
+                explicacion=(
+                    f"Las dos propuestas cambian {_etiqueta_de(cambio)} de forma distinta: "
+                    "al aprobar la segunda habrá que elegir con cuál quedarse."
+                ),
             )
+        )
 
     compartidos = {c.global_id for c in mis_cambios} & suyos.keys()
-    otros_movidos = [e for e in _con_geometria_nueva(otros_cambios, otro)]
-    for elemento in _con_geometria_nueva(mis_cambios, mio):
-        for ajeno in otros_movidos:
+    mis_nuevos = _geometria_nueva(mis_cambios, mio)
+    sus_nuevos = _geometria_nueva(otros_cambios, otro)
+    for elemento in mis_nuevos:
+        for ajeno in sus_nuevos:
             if {elemento.global_id, ajeno.global_id} & compartidos or not _chocan(elemento, ajeno):
                 continue
             choques.append(

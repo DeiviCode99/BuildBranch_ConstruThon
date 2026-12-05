@@ -1,4 +1,4 @@
-""" Datos que entran y salen de las rutas de proyectos """
+"""Datos que entran y salen de las rutas de proyectos"""
 
 from datetime import datetime
 from typing import Annotated, Self
@@ -11,10 +11,12 @@ from app.schemas.comunes import Disciplina, Rol
 Nombre = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Descripcion = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
 
+
 class ProyectoCrear(BaseModel):
     nombre: Nombre
     descripcion: Descripcion | None = None
-    disciplina: Disciplina = "coordinacion" # la del propietario dentro de su proyecto
+    disciplina: Disciplina = "coordinacion"  # la del propietario dentro de su proyecto
+
 
 class ProyectoEditar(BaseModel):
     nombre: Nombre | None = None
@@ -40,10 +42,16 @@ class Proyecto(BaseModel):
     archivado: bool
     creado_en: datetime
 
+
 class ProyectoConMiRol(Proyecto):
     mi_rol: Rol
     mi_disciplina: str
 
+
 class ProyectoResumen(ProyectoConMiRol):
     propuestas_abiertas: int
     choques_abiertos: int
+
+
+class ProyectoEliminado(BaseModel):
+    archivos_pendientes: int

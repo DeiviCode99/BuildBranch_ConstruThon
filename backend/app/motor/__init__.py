@@ -127,7 +127,12 @@ def _choques(repo, revision, base_id, base, nuevo, cambios):
 
 
 def _cuantos(choques) -> str:
-    return f"{len(choques)} choque" + ("" if len(choques) == 1 else "s")
+    """'2 conflictos potenciales' o, si nada cruza otra propuesta, '1 interferencia'."""
+    potenciales = [c for c in choques if c.regla != "interferencia"]
+    if potenciales:
+        n = len(potenciales)
+        return f"{n} conflicto potencial" if n == 1 else f"{n} conflictos potenciales"
+    return f"{len(choques)} interferencia" + ("" if len(choques) == 1 else "s")
 
 
 def _aviso(usuario_id, proyecto_id, propuesta_id, titulo, choques) -> dict:

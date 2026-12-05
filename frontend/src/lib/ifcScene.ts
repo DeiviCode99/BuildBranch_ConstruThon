@@ -18,6 +18,21 @@ import { IfcAPI } from 'web-ifc'
 import wasmUrl from 'web-ifc/web-ifc.wasm?url'
 
 export type ModoVisor = 'version' | 'cambios'
+
+export interface Camara { posicion: number[]; objetivo: number[] }
+
+/** Lo que se necesita para ver un conflicto: cada versión del modelo y qué objetos mirar. */
+export interface EscenaConflicto {
+  base: ArrayBuffer | null
+  principal: ArrayBuffer
+  rama: ArrayBuffer
+  ids: string[]
+  /** Caja del objeto de la propuesta (o de la principal), para alinear la zona del cruce. */
+  referencia: { globalId: string; posicion: number[]; dimensiones: number[] } | null
+  zona: number[] | null
+}
+
+export type Capa = 'contexto' | 'base' | 'principal' | 'rama' | 'zona'
 export type OrigenModelo = 'ifc' | 'cajas'
 
 export interface ElementoGeometria {
@@ -27,6 +42,8 @@ export interface ElementoGeometria {
   nivel: string | null
   bbox: number[] | null // [min_x, min_y, min_z, max_x, max_y, max_z] en metros, Z arriba
   cambio?: string | null // agregado | modificado (los eliminados van aparte)
+  clases?: string[] // movido | redimensionado | datos
+  antes_bbox?: number[] | null // dónde estaba antes de moverse o cambiar de tamaño
 }
 
 export interface ChoqueGeometria {
@@ -61,12 +78,16 @@ export const COLORES = {
   agregado: '#0f8f84',
   modificado: '#d97706',
   eliminado: '#780026',
-  choque: '#be123c',
+  choque: '#a21caf',
+  datos: '#ca8a04',
+  versionPrincipal: '#2563eb',
+  versionRama: '#ea580c',
+  anterior: '#6b7280',
   base: '#b9b2b3',
   seleccion: '#006a63',
 } as const
 
-type Estado = 'agregado' | 'modificado' | 'choque' | 'base'
+type Estado = 'agregado' | 'modificado' | 'datos' | 'choque' | 'base'
 
 /** Caja de geometria.json (IFC, Z arriba) en coordenadas de three.js (Y arriba): (x, y, z) → (x, z, -y). */
 function cajaEnEscena(b: number[]) {
@@ -97,6 +118,9 @@ export class VisorIfc {
   private cuadro = 0
   private turno = 0
   private destruido = false
+  private readonly capas = new Map<Capa, Object3D[]>()
+  private siguiendo = false // evita el eco al sincronizar dos cámaras
+  alMoverCamara: ((camara: Camara) => void) | null = null
 
   constructor(
     private readonly host: HTMLElement,
@@ -114,6 +138,7 @@ export class VisorIfc {
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.addEventListener('change', this.pedirCuadro)
+    this.controls.addEventListener('change', this.avisarCamara)
     this.renderer.domElement.addEventListener('pointerdown', this.alPresionar)
     this.renderer.domElement.addEventListener('pointerup', this.alSoltar)
 
@@ -155,6 +180,93 @@ export class VisorIfc {
     return origen
   }
 
+  /**
+   * Superpone las versiones de un conflicto: el resto del modelo en gris tenue, el objeto como
+   * estaba en la base, como quedó en la principal (azul) y en la propuesta (naranja).
+   */
+  async cargarConflicto(escena: EscenaConflicto): Promise<boolean> {
+    const turno = ++this.turno
+    this.limpiar()
+    this.modo = 'version'
+    const ids = new Set(escena.ids)
+    const capa = (nombre: Capa, color: string, opacidad: number) => (guid: string) => (
+      ids.has(guid) ? { capa: nombre, material: this.material('capa-' + nombre, new Color(color), opacidad) } : null
+    )
+    const principal = capa('principal', COLORES.versionPrincipal, 0.72)
+    const contexto = this.material('contexto', new Color(COLORES.base), 0.18)
+    if (!await this.cargarIfc(escena.principal, turno,
+      (guid) => principal(guid) ?? { capa: 'contexto', material: contexto })) return false
+    if (!await this.cargarIfc(escena.rama, turno, capa('rama', COLORES.versionRama, 0.72))) return false
+    if (escena.base && !await this.cargarIfc(escena.base, turno, capa('base', COLORES.anterior, 0.3))) return false
+    this.modelo.updateMatrixWorld(true)
+
+    const { referencia, zona } = escena
+    if (zona && esCaja(zona)) {
+      let desplazamiento = new Vector3()
+      const dibujado = referencia && (this.capas.get('rama') ?? []).find((o) => o.userData.globalId === referencia.globalId)
+      if (referencia && dibujado) {
+        const { posicion: p, dimensiones: d } = referencia
+        const esperada = cajaEnEscena([...p.map((v, i) => v - d[i] / 2), ...p.map((v, i) => v + d[i] / 2)])
+        const real = new Box3()
+        for (const objeto of this.capas.get('rama') ?? []) {
+          if (objeto.userData.globalId === referencia.globalId) real.expandByObject(objeto)
+        }
+        desplazamiento = real.getCenter(new Vector3()).sub(esperada.getCenter(new Vector3()))
+      }
+      const forma = this.caja(zona, desplazamiento)
+      const marca = new Mesh(forma, this.material('zona-choque', new Color(COLORES.choque), 0.6))
+      marca.renderOrder = 2
+      this.extras.add(marca)
+      this.capas.set('zona', [marca, this.bordes(forma, COLORES.choque, true)])
+    }
+    this.encuadrar()
+    this.enfocar(escena.ids, false)
+    return true
+  }
+
+  mostrarCapa(nombre: Capa, visible: boolean) {
+    for (const objeto of this.capas.get(nombre) ?? []) objeto.visible = visible
+    this.pedirCuadro()
+  }
+
+  /** Acerca la cámara a uno o varios elementos y resalta el primero. */
+  enfocar(ids: string[], resaltar = true) {
+    const buscados = new Set(ids)
+    const caja = new Box3()
+    for (const objeto of [...this.modelo.children, ...this.extras.children]) {
+      if (buscados.has(objeto.userData.globalId as string)) caja.expandByObject(objeto)
+    }
+    if (caja.isEmpty()) return
+    if (resaltar) this.seleccionar(ids[0])
+    this.apuntar(caja, 2.4)
+  }
+
+  aplicarCamara({ posicion, objetivo }: Camara) {
+    this.siguiendo = true
+    this.camera.position.fromArray(posicion)
+    this.controls.target.fromArray(objetivo)
+    this.controls.update()
+    this.siguiendo = false
+    this.pedirCuadro()
+  }
+
+  private apuntar(caja: Box3, holgura: number) {
+    const centro = caja.getCenter(new Vector3())
+    const radio = Math.max(caja.getBoundingSphere(new Sphere()).radius, 0.5)
+    const distancia = radio / Math.sin((this.camera.fov * Math.PI) / 360) * holgura
+    this.camera.position.copy(centro).addScaledVector(new Vector3(1, 0.75, 1).normalize(), distancia)
+    this.controls.target.copy(centro)
+    this.controls.update()
+    this.pedirCuadro()
+  }
+
+  private readonly avisarCamara = () => {
+    if (this.siguiendo) return
+    this.alMoverCamara?.({
+      posicion: this.camera.position.toArray(), objetivo: this.controls.target.toArray(),
+    })
+  }
+
   encuadrar() {
     const caja = new Box3().setFromObject(this.modelo).union(new Box3().setFromObject(this.extras))
     if (caja.isEmpty()) return
@@ -176,6 +288,7 @@ export class VisorIfc {
     cancelAnimationFrame(this.cuadro)
     this.observador.disconnect()
     this.controls.removeEventListener('change', this.pedirCuadro)
+    this.controls.removeEventListener('change', this.avisarCamara)
     this.controls.dispose()
     this.renderer.domElement.removeEventListener('pointerdown', this.alPresionar)
     this.renderer.domElement.removeEventListener('pointerup', this.alSoltar)
@@ -189,7 +302,10 @@ export class VisorIfc {
     return !this.destruido && turno === this.turno
   }
 
-  private async cargarIfc(ifc: ArrayBuffer, turno: number) {
+  private async cargarIfc(
+    ifc: ArrayBuffer, turno: number,
+    elegir?: (guid: string) => { capa: Capa; material: Material } | null,
+  ) {
     const api = new IfcAPI()
     // Un solo hilo: la versión multihilo exige cabeceras COOP/COEP en el servidor.
     await api.Init((ruta) => (ruta.endsWith('.wasm') ? wasmUrl : ruta), true)
@@ -201,6 +317,8 @@ export class VisorIfc {
     try {
       api.StreamAllMeshes(id, (malla) => {
         const guid = String(api.GetGuidFromExpressId(id, malla.expressID) ?? malla.expressID)
+        const elegido = elegir?.(guid)
+        if (elegir && !elegido) return
         const colocadas = malla.geometries
         for (let i = 0; i < colocadas.size(); i++) {
           const colocada = colocadas.get(i)
@@ -212,7 +330,9 @@ export class VisorIfc {
           geometria.delete()
           if (!forma) continue
           const { x, y, z, w } = colocada.color
-          const objeto = new Mesh(forma, this.materialDe(guid, new Color().setRGB(x, y, z, SRGBColorSpace), w))
+          const objeto = new Mesh(forma, elegido?.material
+            ?? this.materialDe(guid, new Color().setRGB(x, y, z, SRGBColorSpace), w))
+          if (elegido) this.capas.set(elegido.capa, [...(this.capas.get(elegido.capa) ?? []), objeto])
           objeto.matrixAutoUpdate = false
           objeto.matrix.fromArray(colocada.flatTransformation)
           this.agregar(guid, objeto)
@@ -250,7 +370,9 @@ export class VisorIfc {
 
   private estadoDe(guid: string): Estado {
     if (this.choquesDe.has(guid)) return 'choque'
-    const cambio = this.fichas.get(guid)?.cambio
+    const ficha = this.fichas.get(guid)
+    const cambio = ficha?.cambio
+    if (cambio === 'modificado' && ficha?.clases?.join() === 'datos') return 'datos'
     return cambio === 'agregado' || cambio === 'modificado' ? cambio : 'base'
   }
 
@@ -323,6 +445,11 @@ export class VisorIfc {
       this.agregar(ficha.global_id, fantasma, this.extras)
       this.bordes(forma, COLORES.eliminado, false)
     }
+    // Silueta de donde estaba lo que se movió o cambió de tamaño
+    for (const ficha of geometria.elementos) {
+      if (!esCaja(ficha.antes_bbox)) continue
+      this.bordes(this.caja(ficha.antes_bbox, desplazamiento), COLORES.anterior, true)
+    }
     for (const choque of geometria.choques) {
       if (!esCaja(choque.zona)) continue
       const forma = this.caja(choque.zona, desplazamiento)
@@ -339,6 +466,7 @@ export class VisorIfc {
     const lineas = new LineSegments(new EdgesGeometry(forma), material)
     lineas.renderOrder = 3
     this.extras.add(lineas)
+    return lineas
   }
 
   private seleccionar(guid: string | null) {
@@ -423,6 +551,7 @@ export class VisorIfc {
     this.porElemento.clear()
     this.fichas.clear()
     this.choquesDe.clear()
+    this.capas.clear()
     for (const material of [...this.materiales.values(), ...this.desechables]) material.dispose()
     this.materiales.clear()
     this.desechables.clear()

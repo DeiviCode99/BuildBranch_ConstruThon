@@ -129,3 +129,40 @@ def test_editar_rechaza_cambios_vacios_o_nulos(api):
 def test_solo_el_propietario_edita_el_proyecto(api):
     r = api(BaseFalsa(), Rol.COORDINADOR).patch(f"/proyectos/{PROYECTO_ID}", json={"nombre": "X"})
     assert r.status_code == 403
+
+
+def test_eliminar_proyecto_limpia_solo_sus_archivos(api):
+    carpeta = f"{PROYECTO_ID}/revisiones/{uuid4()}"
+    ruta = f"{carpeta}/original.ifc"
+    base = BaseFalsa(
+        {
+            ("proyectos", "delete"): respuesta([FILA]),
+            ("revisiones", "select"): respuesta(
+                [{"archivo_ruta": ruta}, {"archivo_ruta": f"{uuid4()}/original.ifc"}]
+            ),
+        }
+    )
+    r = api(base).delete(f"/proyectos/{PROYECTO_ID}")
+    assert r.status_code == 200
+    assert r.json() == {"archivos_pendientes": 0}
+    (borrado,) = base.llamadas_a("proyectos", "delete")
+    assert ("eq", ("propietario_id", str(USUARIO_ID)), {}) in borrado.pasos
+    assert {ruta_borrada.split("/", 1)[1] for ruta_borrada in base.borrados} == {
+        ruta,
+        f"{carpeta}/geometria.json",
+        f"{carpeta}/previa.ifc",
+        f"{carpeta}/previa.json",
+    }
+
+
+def test_solo_el_propietario_elimina_el_proyecto(api):
+    base = BaseFalsa()
+    assert api(base, Rol.COORDINADOR).delete(f"/proyectos/{PROYECTO_ID}").status_code == 403
+    assert base.llamadas == []
+    assert base.borrados == []
+
+
+def test_eliminar_proyecto_inexistente_no_borra_archivos(api):
+    base = BaseFalsa({("revisiones", "select"): respuesta([])})
+    assert api(base).delete(f"/proyectos/{PROYECTO_ID}").status_code == 404
+    assert base.borrados == []

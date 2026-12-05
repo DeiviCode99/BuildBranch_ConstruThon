@@ -9,7 +9,7 @@ Rutas de la guía:
 
 from uuid import UUID
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, HTTPException, status
 
 from app.auth import EsMiembro, EsPropietario, UsuarioActual
 from app.db import Db
@@ -18,9 +18,11 @@ from app.schemas.proyectos import (
     ProyectoConMiRol,
     ProyectoCrear,
     ProyectoEditar,
+    ProyectoEliminado,
     ProyectoResumen,
 )
 from app.servicios.actividad import registrar_actividad
+from app.servicios.archivos import limpiar_archivos_proyecto, rutas_archivos_proyecto
 from app.servicios.bd import llamar_funcion
 
 router = APIRouter(tags=["proyectos"])
@@ -97,3 +99,19 @@ def editar_proyecto(
     )
     registrar_actividad(db, proyecto_id, miembro.usuario_id, accion, cambios)
     return Proyecto.model_validate(respuesta.data[0])
+
+
+@router.delete("/proyectos/{proyecto_id}", response_model=ProyectoEliminado)
+def eliminar_proyecto(proyecto_id: UUID, miembro: EsPropietario, db: Db) -> ProyectoEliminado:
+    rutas = rutas_archivos_proyecto(db, proyecto_id)
+    eliminados = (
+        db.table("proyectos")
+        .delete()
+        .eq("id", str(proyecto_id))
+        .eq("propietario_id", str(miembro.usuario_id))
+        .execute()
+        .data
+    )
+    if not eliminados:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proyecto no encontrado")
+    return ProyectoEliminado(archivos_pendientes=limpiar_archivos_proyecto(db, rutas))

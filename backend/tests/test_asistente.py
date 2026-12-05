@@ -358,7 +358,7 @@ def test_asistente_consulta_choques_con_referencias_del_proyecto():
         assert ("eq", ("proyecto_id", str(PROYECTO_ID))) in filtros(base, tabla)
     referencias = {}
     protocolo.registrar_referencias(referencias, tipo, filas)
-    assert referencias[("choque", fila["id"])].titulo == "Choque en Viga V-12"
+    assert referencias[("choque", fila["id"])].titulo == "Conflicto potencial en Viga V-12"
 
 
 def test_asistente_distingue_cambios_pendientes_de_resultados_vacios():

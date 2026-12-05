@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable
+from itertools import batched
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile, status
@@ -64,3 +65,41 @@ def _borrar_sin_fallar(db: Client, ruta: str) -> None:
         db.storage.from_(CUBETA).remove([ruta])
     except Exception:  # un archivo huérfano es menos grave que ocultar el error original
         logger.exception("No se pudo borrar el archivo huérfano %s", ruta)
+
+
+def rutas_archivos_proyecto(db: Client, proyecto_id: UUID) -> list[str]:
+    prefijo = f"{proyecto_id}/"
+    rutas = set()
+    pagina = 200
+    desde = 0
+    while True:
+        filas = (
+            db.table("revisiones")
+            .select("archivo_ruta")
+            .eq("proyecto_id", str(proyecto_id))
+            .order("id")
+            .range(desde, desde + pagina - 1)
+            .execute()
+            .data
+        )
+        for fila in filas:
+            ruta = fila["archivo_ruta"]
+            if ruta.startswith(prefijo) and ".." not in ruta.split("/"):
+                carpeta = ruta.rsplit("/", 1)[0]
+                # previa.*: la vista previa de una fusión, si alguien la pidió
+                nombres = ("geometria.json", "previa.ifc", "previa.json")
+                rutas.update((ruta, *(f"{carpeta}/{nombre}" for nombre in nombres)))
+        if len(filas) < pagina:
+            return sorted(rutas)
+        desde += pagina
+
+
+def limpiar_archivos_proyecto(db: Client, rutas: list[str]) -> int:
+    pendientes = 0
+    for lote in batched(rutas, 100):
+        try:
+            db.storage.from_(CUBETA).remove(list(lote))
+        except Exception:
+            pendientes += len(lote)
+            logger.exception("No se pudo limpiar un lote de archivos del proyecto eliminado")
+    return pendientes

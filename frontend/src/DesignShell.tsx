@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowRight, Bell, Building2, Check, MessageCircle, Plus, Search, Send, X } from 'lucide-react'
 import {
   buildBranchApi, type AssistantMessage, type AssistantReference, type Notice, type Project,
-  type ProjectMember,
 } from './lib/api'
 import { getSupabaseClient } from './lib/supabase'
 
@@ -46,7 +45,7 @@ export function ProjectsHome({ projects, loading, error, openProject, createProj
 
   return <main className="projects-home">
     <section className="page-intro">
-      <div><h1>Mis proyectos</h1><p>Selecciona un proyecto para revisar sus propuestas, choques y versiones.</p></div>
+      <div><h1>Mis proyectos</h1><p>Selecciona un proyecto para revisar sus propuestas, conflictos y versiones.</p></div>
       <label className="search-field"><Search size={19} aria-hidden="true" />
         <input type="search" aria-label="Buscar proyecto o disciplina" placeholder="Buscar proyecto o disciplina…" value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>
@@ -75,24 +74,6 @@ export function ProjectsHome({ projects, loading, error, openProject, createProj
   </main>
 }
 
-export function ProjectMembers({ projectId, token }: { projectId: string; token: string }) {
-  const [members, setMembers] = useState<ProjectMember[] | null>(null)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    const controller = new AbortController()
-    buildBranchApi.members(projectId, token, controller.signal).then(setMembers).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'No se pudo cargar el equipo.')
-    })
-    return () => controller.abort()
-  }, [projectId, token])
-  if (error) return <p role="alert">{error}</p>
-  if (!members) return <p role="status">Cargando equipo…</p>
-  return <ul className="member-list">{members.map((member) => <li key={member.usuario_id}>
-    <div><strong>{member.nombre}</strong><p>{member.disciplina}{member.empresa && ` · ${member.empresa}`}</p></div>
-    <span className="pill">{roleName(member.rol)}</span>
-  </li>)}</ul>
-}
-
 const activityLabels: Record<string, string> = {
   crear_proyecto: 'Proyecto creado',
   editar_proyecto: 'Configuración actualizada',
@@ -100,6 +81,14 @@ const activityLabels: Record<string, string> = {
   crear_propuesta: 'Propuesta registrada',
   subir_revision: 'Revisión registrada',
   aprobar_propuesta: 'Propuesta aprobada',
+  decidir: 'Decisión sobre una propuesta',
+  resolver_conflicto: 'Conflicto resuelto',
+  invitar: 'Invitación enviada',
+  aceptar_invitacion: 'Se unió una persona',
+  cancelar_invitacion: 'Invitación cancelada',
+  cambiar_rol: 'Rol actualizado',
+  cambiar_disciplina: 'Disciplina actualizada',
+  quitar_miembro: 'Persona retirada del proyecto',
 }
 
 export function ProjectActivity({ projectId, compact = false }: { projectId: string; compact?: boolean }) {
@@ -127,11 +116,14 @@ export function ProjectActivity({ projectId, compact = false }: { projectId: str
   </li>)}</ul>
 }
 
-export function ProjectSettings({ project, token, onSaved }: {
+export function ProjectSettings({ project, token, onSaved, onDeleted }: {
   project: Project; token: string; onSaved: (project: Project) => void
+  onDeleted: (pendingFiles: number) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [confirming, setConfirming] = useState(false)
+  const [confirmation, setConfirmation] = useState('')
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
@@ -148,12 +140,50 @@ export function ProjectSettings({ project, token, onSaved }: {
     catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo guardar el proyecto.') }
     finally { setBusy(false) }
   }
-  return <form className="project-settings" onSubmit={save}>
+  async function remove(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || confirmation !== project.nombre) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await buildBranchApi.deleteProject(project.id, token)
+      onDeleted(result.archivos_pendientes)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo eliminar el proyecto.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <>
+    <form className="project-settings" onSubmit={save}>
     <label>Nombre del proyecto<input name="nombre" defaultValue={project.nombre} maxLength={120} required /></label>
     <label>Descripción<textarea name="descripcion" defaultValue={project.descripcion ?? ''} maxLength={2000} rows={4} /></label>
-    {error && <p className="form-error" role="alert">{error}</p>}
     <button className="button button-primary" disabled={busy}>{busy ? 'Guardando…' : 'Guardar cambios'}</button>
-  </form>
+    </form>
+    <section className="record-card project-settings" aria-label="Eliminar proyecto">
+      <h2>Eliminar proyecto</h2>
+      <p>El borrado es definitivo e incluye las propuestas, las versiones y el historial.</p>
+      {confirming ? <form className="project-settings" onSubmit={remove}>
+        <label>Escribe «{project.nombre}» para confirmar
+          <input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoFocus />
+        </label>
+        <div className="record-links">
+          <button type="button" className="button button-outline" disabled={busy} onClick={() => {
+            setConfirmation('')
+            setConfirming(false)
+            setError('')
+          }}>Cancelar</button>
+          <button className="button button-primary" disabled={busy || confirmation !== project.nombre}>
+            {busy ? 'Eliminando…' : 'Eliminar definitivamente'}
+          </button>
+        </div>
+      </form> : <button className="button button-outline" disabled={busy} onClick={() => {
+        setError('')
+        setConfirming(true)
+      }}>Eliminar proyecto</button>}
+    </section>
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </>
 }
 
 export function Notices({ token }: { token: string }) {
