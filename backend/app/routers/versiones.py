@@ -3,11 +3,12 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile, status
 
 from app.auth import EsAdministrador, EsMiembro, EsMiembroDeRevision
 from app.config import get_settings
 from app.db import Db
+from app.schemas.comunes import Rol
 from app.schemas.consultas import ModeloRevision, Version
 from app.schemas.propuestas import Mensaje, Revision
 from app.servicios import consultas
@@ -86,3 +87,39 @@ def modelo_para_el_visor(revision_id: UUID, miembro: EsMiembroDeRevision, db: Db
         geometria_url=geometria_url,
         vence_en_segundos=VIGENCIA_ENLACE,
     )
+
+
+@router.post(
+    "/revisiones/{revision_id}/procesar",
+    response_model=Revision,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def reprocesar_revision(
+    revision_id: UUID, miembro: EsMiembroDeRevision, db: Db, tareas: BackgroundTasks
+) -> Revision:
+    """Vuelve a pasar el IFC por el motor (por ejemplo, después de un error).
+
+    Pueden hacerlo los administradores del proyecto y quien subió la revisión.
+    """
+    revision = (
+        db.table("revisiones").select("subida_por").eq("id", str(revision_id)).execute().data[0]
+    )
+    es_administrador = miembro.rol in (Rol.PROPIETARIO, Rol.COORDINADOR)
+    if not es_administrador and revision["subida_por"] != str(miembro.usuario_id):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Solo un administrador o quien subió la revisión puede reprocesarla",
+        )
+    # Un solo UPDATE condicionado: si dos personas reprocesan a la vez, solo una gana.
+    actualizada = (
+        db.table("revisiones")
+        .update({"estado": "procesando", "error": None})
+        .eq("id", str(revision_id))
+        .neq("estado", "procesando")
+        .execute()
+        .data
+    )
+    if not actualizada:
+        raise HTTPException(status.HTTP_409_CONFLICT, "La revisión ya se está procesando")
+    tareas.add_task(procesar_en_segundo_plano, db, revision_id)
+    return Revision.model_validate(actualizada[0])

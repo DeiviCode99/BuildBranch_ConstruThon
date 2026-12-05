@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     cors_origenes: str = "http://localhost:5173"
     frontend_url: str = "http://localhost:5173"  # para armar enlaces de invitación
     max_ifc_mb: int = 50
+    motor_simultaneos: int = 2  # IFC procesándose a la vez; en un plan de 1 núcleo, 1
 
     @property
     def lista_cors(self) -> list[str]:
