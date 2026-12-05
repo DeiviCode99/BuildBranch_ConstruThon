@@ -20,6 +20,7 @@ class InvitacionCrear(BaseModel):
     correo: Correo
     rol: Rol
     disciplina: Disciplina
+    enviar_correo: bool = True  # además de crear el enlace, mandarlo al correo invitado
 
     @field_validator("rol")
     @classmethod
@@ -39,6 +40,8 @@ class Invitacion(BaseModel):
     vence_en: datetime
     estado: str
     creado_en: datetime
+    correo_enviado: bool | None = None  # None: no se intentó enviar
+    motivo_correo: str | None = None  # por qué no salió el correo, para mostrarlo
 
 
 class InvitacionAceptada(BaseModel):

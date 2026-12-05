@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from app.schemas.comunes import Rol
+from app.servicios.correo import CorreoNoConfigurado, CorreoNoEnviado
 from tests.conftest import PROYECTO_ID, USUARIO_ID, BaseFalsa, error_bd, respuesta
 
 URL = f"/proyectos/{PROYECTO_ID}/invitaciones"
@@ -129,3 +130,123 @@ def test_aceptar_usa_el_usuario_y_correo_del_token(api):
 def test_aceptar_traduce_los_rechazos_de_la_base(api, tipo, estado):
     base = BaseFalsa({("rpc:aceptar_invitacion", "rpc"): error_bd(tipo, "motivo")})
     assert api(base).post(f"/invitaciones/{CODIGO}/aceptar").status_code == estado
+
+
+# ------------------------------ envío por correo ------------------------------
+
+
+def base_para_invitar(respuestas: dict | None = None) -> BaseFalsa:
+    return BaseFalsa(
+        {
+            ("rpc:crear_invitacion", "rpc"): respuesta(invitacion()),
+            ("proyectos", "select"): respuesta([{"nombre": "Torre Norte"}]),
+            ("perfiles", "select"): respuesta([{"nombre": "Ana Pérez"}]),
+            **(respuestas or {}),
+        }
+    )
+
+
+def test_al_invitar_se_envia_el_correo_con_el_enlace(api, cartero):
+    r = api(base_para_invitar()).post(
+        URL, json={"correo": "eli@demo.co", "rol": "colaborador", "disciplina": "electricas"}
+    )
+    assert r.status_code == 201
+    assert (r.json()["correo_enviado"], r.json()["motivo_correo"]) == (True, None)
+    (mensaje,) = cartero.enviados
+    assert mensaje.para == "eli@demo.co"
+    assert f"http://localhost:5173/invitaciones/{CODIGO}" in mensaje.texto
+    assert mensaje.asunto == "Ana Pérez te invitó a «Torre Norte» en BuildBranch"
+
+
+def test_se_puede_crear_la_invitacion_sin_enviar_correo(api, cartero):
+    r = api(base_para_invitar()).post(
+        URL,
+        json={
+            "correo": "eli@demo.co",
+            "rol": "colaborador",
+            "disciplina": "electricas",
+            "enviar_correo": False,
+        },
+    )
+    assert r.status_code == 201
+    assert r.json()["correo_enviado"] is None
+    assert cartero.enviados == []
+
+
+@pytest.mark.parametrize(
+    ("falla", "motivo"),
+    [
+        (CorreoNoConfigurado(), "no está configurado"),
+        (CorreoNoEnviado("Gmail rechazó el usuario o la clave"), "Gmail rechazó"),
+    ],
+)
+def test_si_el_correo_no_sale_la_invitacion_igual_se_crea(api, cartero, falla, motivo):
+    cartero.falla = falla
+    r = api(base_para_invitar()).post(
+        URL, json={"correo": "eli@demo.co", "rol": "colaborador", "disciplina": "electricas"}
+    )
+    assert r.status_code == 201
+    assert r.json()["correo_enviado"] is False
+    assert motivo in r.json()["motivo_correo"]
+    assert r.json()["enlace"].endswith(CODIGO)
+
+
+def url_enviar(invitacion_id) -> str:
+    return f"{URL}/{invitacion_id}/enviar"
+
+
+def test_reenviar_una_invitacion_pendiente(api, cartero):
+    pendiente = invitacion()
+    base = base_para_invitar({("invitaciones", "select"): respuesta([pendiente])})
+
+    r = api(base).post(url_enviar(pendiente["id"]))
+
+    assert r.status_code == 200
+    assert r.json()["correo_enviado"] is True
+    assert [m.para for m in cartero.enviados] == ["eli@demo.co"]
+    (consulta,) = base.llamadas_a("invitaciones", "select")
+    filtros = [(n, a) for n, a, _ in consulta.pasos]
+    assert ("eq", ("estado", "pendiente")) in filtros
+    assert ("eq", ("proyecto_id", str(PROYECTO_ID))) in filtros
+    (actividad,) = base.llamadas_a("actividad", "insert")
+    assert actividad.pasos[0][1][0]["accion"] == "enviar_invitacion"
+
+
+def test_reenviar_algo_que_no_es_una_invitacion_pendiente_es_404(api, cartero):
+    r = api(base_para_invitar()).post(url_enviar(uuid4()))
+    assert r.status_code == 404
+    assert cartero.enviados == []
+
+
+def test_reenviar_una_invitacion_vencida_es_409(api, cartero):
+    vencida = invitacion(vence_en=(datetime.now(UTC) - timedelta(days=1)).isoformat())
+    base = base_para_invitar({("invitaciones", "select"): respuesta([vencida])})
+    r = api(base).post(url_enviar(vencida["id"]))
+    assert r.status_code == 409
+    assert cartero.enviados == []
+
+
+@pytest.mark.parametrize(
+    ("falla", "estado"),
+    [(CorreoNoConfigurado(), 503), (CorreoNoEnviado("Gmail rechazó el usuario o la clave"), 502)],
+)
+def test_reenviar_explica_por_que_no_salio_el_correo(api, cartero, falla, estado):
+    cartero.falla = falla
+    pendiente = invitacion()
+    base = base_para_invitar({("invitaciones", "select"): respuesta([pendiente])})
+    r = api(base).post(url_enviar(pendiente["id"]))
+    assert r.status_code == estado
+    assert r.json()["detail"]
+
+
+def test_un_coordinador_solo_reenvia_lo_que_podria_haber_invitado(api, cartero):
+    base = base_para_invitar()
+    api(base, Rol.COORDINADOR).post(url_enviar(uuid4()))
+    (consulta,) = base.llamadas_a("invitaciones", "select")
+    assert ("in_", ("rol", ["colaborador", "lector"])) in [(n, a) for n, a, _ in consulta.pasos]
+
+
+@pytest.mark.parametrize("rol", [Rol.COLABORADOR, Rol.LECTOR])
+def test_colaboradores_y_lectores_no_reenvian(api, cartero, rol):
+    assert api(base_para_invitar(), rol).post(url_enviar(uuid4())).status_code == 403
+    assert cartero.enviados == []

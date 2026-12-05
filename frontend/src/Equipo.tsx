@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Copy, Mail, Trash2, UserPlus, X } from 'lucide-react'
+import { Copy, Mail, Send, Trash2, UserPlus, X } from 'lucide-react'
 import { buildBranchApi, type Invitation, type ProjectMember } from './lib/api'
 import { roleName } from './DesignShell'
 import { disciplina as especialidad } from './lib/palabras'
@@ -62,6 +62,12 @@ export function AceptarInvitacion({ token, correo, alAceptar }: {
 
 const enlaceDe = (invitacion: Invitation) => `${window.location.origin}/invitaciones/${invitacion.codigo}`
 
+/** Si el servidor no pudo enviar el correo: abre el correo de quien invita con el mensaje listo. */
+const correoDe = (invitacion: Invitation) => `mailto:${invitacion.correo}?subject=${encodeURIComponent(
+  'Te invitaron a un proyecto en BuildBranch')}&body=${encodeURIComponent(
+  `Hola,\n\nTe invito a unirte a mi proyecto en BuildBranch. Acepta la invitación con este enlace:\n${enlaceDe(invitacion)}\n\n`
+  + `Entra o crea tu cuenta con este mismo correo (${invitacion.correo}).`)}`
+
 /** El equipo del proyecto. Cada rol ve solo lo que puede hacer; la API lo vuelve a validar. */
 export function Equipo({ projectId, token, role, accountId, archived }: {
   projectId: string; token: string; role?: string; accountId: string; archived?: boolean
@@ -72,6 +78,7 @@ export function Equipo({ projectId, token, role, accountId, archived }: {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [version, setVersion] = useState(0)
+  const [sinCorreo, setSinCorreo] = useState<Invitation | null>(null)
   const isOwner = role === 'propietario' && !archived
   const canInvite = (role === 'propietario' || role === 'coordinador') && !archived
   const roles = role === 'propietario' ? ROLES : ROLES.filter((item) => item !== 'coordinador')
@@ -94,6 +101,7 @@ export function Equipo({ projectId, token, role, accountId, archived }: {
     setBusy(true)
     setError('')
     setNotice('')
+    setSinCorreo(null)
     try {
       setNotice(await action())
     } catch (reason) {
@@ -119,9 +127,27 @@ export function Equipo({ projectId, token, role, accountId, archived }: {
     const fields = new FormData(form)
     void run(async () => {
       const created = await buildBranchApi.invite(projectId, token, String(fields.get('correo')).trim(),
-        String(fields.get('rol')), String(fields.get('disciplina')).trim())
+        String(fields.get('rol')), String(fields.get('disciplina')).trim(), fields.get('enviar') === 'on')
       form.reset()
+      if (created.correo_enviado) return `Invitación enviada a ${created.correo}.`
+      if (created.correo_enviado === false) {
+        setSinCorreo(created)
+        return `Invitación creada, pero el correo no salió: ${created.motivo_correo ?? 'error desconocido'}. `
+          + `Envía este enlace a ${created.correo}: ${enlaceDe(created)}`
+      }
       return `Invitación creada. Envía este enlace a ${created.correo}: ${enlaceDe(created)}`
+    })
+  }
+
+  function send(invitation: Invitation) {
+    void run(async () => {
+      try {
+        await buildBranchApi.sendInvitation(projectId, token, invitation.id)
+      } catch (reason) {
+        setSinCorreo(invitation)
+        throw reason
+      }
+      return `Invitación enviada a ${invitation.correo}.`
     })
   }
 
@@ -130,6 +156,9 @@ export function Equipo({ projectId, token, role, accountId, archived }: {
   return <div className="records-list">
     {error && <p className="form-error" role="alert">{error}</p>}
     {notice && <p className="form-notice" role="status">{notice}</p>}
+    {sinCorreo && <div className="record-links">
+      <a className="button button-outline" href={correoDe(sinCorreo)}><Mail size={16} /> Enviarla desde mi correo</a>
+    </div>}
     {canInvite && <form className="record-card invite-form" onSubmit={invite}>
       <label>Correo<input name="correo" type="email" required placeholder="nombre@empresa.com" /></label>
       <label>Rol<select name="rol" defaultValue="colaborador">
@@ -137,6 +166,8 @@ export function Equipo({ projectId, token, role, accountId, archived }: {
       </select></label>
       <label>Especialidad<input name="disciplina" list="disciplinas" required maxLength={50} /></label>
       <button className="button button-primary" disabled={busy}><UserPlus size={17} /> Invitar</button>
+      <label className="invite-enviar"><input name="enviar" type="checkbox" defaultChecked />
+        Enviarle la invitación por correo</label>
     </form>}
     <datalist id="disciplinas">{DISCIPLINAS.map((item) => <option key={item} value={item} />)}</datalist>
 
@@ -178,6 +209,9 @@ export function Equipo({ projectId, token, role, accountId, archived }: {
         <div><strong><Mail size={15} aria-hidden="true" /> {invitation.correo}</strong>
           <p>{roleName(invitation.rol)} · {especialidad(invitation.disciplina)}</p></div>
         <div className="member-actions">
+          <button type="button" className="button button-outline" disabled={busy} onClick={() => send(invitation)}>
+            <Send size={16} /> Enviar por correo
+          </button>
           <button type="button" className="button button-outline" onClick={() => void copy(invitation)}>
             <Copy size={16} /> Copiar enlace
           </button>
