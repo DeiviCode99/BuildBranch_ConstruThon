@@ -106,6 +106,28 @@ export interface Notice {
   creado_en: string
 }
 
+export interface ProjectMember {
+  usuario_id: string
+  nombre: string
+  rol: string
+  disciplina: string
+  empresa?: string | null
+}
+
+export interface AssistantReference {
+  id: string
+  tipo: 'propuesta' | 'version' | 'choque'
+  numero: number | null
+  titulo: string
+}
+
+export interface AssistantMessage {
+  id: string
+  rol: 'usuario' | 'asistente'
+  texto: string
+  referencias: AssistantReference[]
+}
+
 const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '')
 
 export class ApiError extends Error {
@@ -146,6 +168,23 @@ export const buildBranchApi = {
       body: JSON.stringify({ nombre, descripcion: descripcion || null }),
     }),
   project: (id: string, token: string) => request<Project>('/proyectos/' + id, token),
+  updateProject: (id: string, token: string, nombre: string, descripcion: string) =>
+    request<Project>('/proyectos/' + id, token, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nombre, descripcion: descripcion || null }),
+    }),
+  members: (id: string, token: string, signal?: AbortSignal) =>
+    request<ProjectMember[]>('/proyectos/' + id + '/miembros', token, { signal }),
+  assistantHistory: (id: string, token: string, signal?: AbortSignal) =>
+    request<AssistantMessage[]>('/proyectos/' + id + '/asistente', token, { signal }),
+  askAssistant: (id: string, token: string, mensaje: string, signal?: AbortSignal) =>
+    request<{ respuesta: string; referencias: AssistantReference[] }>('/proyectos/' + id + '/asistente', token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mensaje }),
+      signal,
+    }),
   proposals: (projectId: string, token: string) =>
     request<Proposal[]>('/proyectos/' + projectId + '/propuestas', token),
   uploadInitialVersion: (projectId: string, token: string, file: File, message: string) => {
