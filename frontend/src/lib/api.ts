@@ -219,12 +219,6 @@ export const buildBranchApi = {
   },
   proposal: (id: string, token: string, signal?: AbortSignal) =>
     request<ProposalDetail>('/propuestas/' + id, token, { signal }),
-  uploadRevision: (id: string, token: string, archivo: File, mensaje: string) => {
-    const body = new FormData()
-    body.set('archivo', archivo)
-    if (mensaje.trim()) body.set('mensaje', mensaje.trim())
-    return request<Revision>('/propuestas/' + id + '/revisiones', token, { method: 'POST', body })
-  },
   reprocessRevision: (id: string, token: string) =>
     request<Revision>('/revisiones/' + id + '/procesar', token, { method: 'POST' }),
   decideProposal: (id: string, token: string, tipo: 'aprobacion' | 'ajustes' | 'rechazo', comentario?: string) =>

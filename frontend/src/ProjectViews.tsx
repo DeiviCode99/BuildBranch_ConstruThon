@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, GitCommitHorizontal } from 'lucide-react'
 import {
   buildBranchApi, type Clash, type ProjectVersion, type Proposal, type ProposalDetail,
@@ -175,19 +175,6 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
     })
   }
 
-  function upload(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = event.currentTarget
-    const fields = new FormData(form)
-    const file = fields.get('archivo')
-    if (!(file instanceof File) || !file.size) return
-    void change(async () => {
-      await buildBranchApi.uploadRevision(proposalId, token, file, String(fields.get('mensaje') ?? ''))
-      form.reset()
-      return 'Revisión recibida. El motor IFC está procesando el archivo.'
-    })
-  }
-
   const back = <button className="button button-outline" onClick={goBack}><ArrowLeft size={17} /> Volver a propuestas</button>
   if (error) return <div className="record-detail">{back}<p role="alert">{error}</p>
     <button className="button button-outline" onClick={() => { setError(''); setAttempt(attempt + 1) }}>Reintentar</button>
@@ -203,7 +190,7 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
   const isActive = isOpen || propuesta.estado === 'ajustes'
   const decisionBlock = archived ? 'El proyecto está archivado.'
     : !isActive ? 'Esta propuesta ya tiene una decisión definitiva.'
-    : isAuthor ? 'Tú creaste esta propuesta. Debe revisarla otra cuenta con rol de propietario o coordinador.'
+    : isAuthor && role !== 'propietario' ? 'Un propietario u otro coordinador debe decidir sobre tu propuesta.'
     : !canCoordinate ? 'Solo un propietario o coordinador del proyecto puede tomar la decisión.'
     : !latest ? 'La propuesta necesita una revisión IFC.'
     : ''
@@ -242,11 +229,6 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
     </section>
     <section className="record-detail-section">
       <h3>Revisiones</h3>
-      {isAuthor && isActive && !archived && <form className="project-settings record-card" onSubmit={upload}>
-        <label>Nueva revisión IFC<input name="archivo" type="file" accept=".ifc" required /></label>
-        <label>Comentario (opcional)<input name="mensaje" maxLength={2000} /></label>
-        <button className="button button-primary" disabled={busy}>Subir revisión</button>
-      </form>}
       {latest?.estado === 'error' && !archived && (canCoordinate || isAuthor) &&
         <button className="button button-outline" disabled={busy} onClick={() => void change(async () => {
           await buildBranchApi.reprocessRevision(latest.id, token)
