@@ -79,14 +79,16 @@ def leer_elementos(contenido: bytes) -> list[ElementoIfc]:
     import ifcopenshell
     import ifcopenshell.util.element as util
 
+    # Con un archivo que no es IFC, from_string no siempre falla: devuelve un modelo sin
+    # esquema y el error ("No schema loaded") aparece al consultarlo. Por eso by_type
+    # va dentro del mismo try.
     try:
         modelo = ifcopenshell.file.from_string(contenido.decode("utf-8", errors="replace"))
+        todos = modelo.by_type("IfcElement")
     except Exception as error:  # IfcOpenShell lanza RuntimeError/OSError según la versión
         raise IfcInvalido("El archivo no es un IFC válido (formato STEP .ifc).") from error
 
-    elementos = [
-        e for e in modelo.by_type("IfcElement") if not any(e.is_a(tipo) for tipo in TIPOS_EXCLUIDOS)
-    ]
+    elementos = [e for e in todos if not any(e.is_a(tipo) for tipo in TIPOS_EXCLUIDOS)]
     try:
         cajas = _cajas(modelo, elementos)
     except Exception:  # sin geometría el diff por datos sigue sirviendo
