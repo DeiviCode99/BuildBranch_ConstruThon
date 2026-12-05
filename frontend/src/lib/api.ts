@@ -55,6 +55,8 @@ export interface ProjectVersion {
   aprobada_en: string
   /** La propuesta que se publicó como esta versión. */
   propuesta_id?: string | null
+  /** Si nació de volver a una versión anterior, cuál fue. */
+  restaurada_de?: string | null
 }
 
 export interface ProposalCreated {
@@ -327,6 +329,12 @@ export const buildBranchApi = {
     request<Clash[]>('/proyectos/' + projectId + '/choques', token),
   versions: (projectId: string, token: string) =>
     request<ProjectVersion[]>('/proyectos/' + projectId + '/versiones', token),
+  restoreVersion: (projectId: string, versionId: string, token: string, comentario: string) =>
+    request<ProjectVersion>('/proyectos/' + projectId + '/versiones/' + versionId + '/restaurar', token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comentario: comentario || null }),
+    }),
   revisionModel: (revisionId: string, token: string, signal?: AbortSignal) =>
     request<RevisionModel>('/revisiones/' + revisionId + '/modelo', token, { signal }),
   comments: (projectId: string, token: string, proposalId: string) =>

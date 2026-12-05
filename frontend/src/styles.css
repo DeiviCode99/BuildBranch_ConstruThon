@@ -103,6 +103,9 @@ svg { flex-shrink: 0; }
 .access-tabs button[aria-pressed="true"] { color: var(--primary); background: white; box-shadow: 0 2px 8px #57333c10; }
 .access-form { display: grid; gap: 15px; }
 .access-form .button { min-height: 46px; margin-top: 2px; }
+.access-google { min-height: 46px; background: white; font-weight: 650; }
+.access-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .8125rem; }
+.access-divider::before, .access-divider::after { flex: 1; height: 1px; background: var(--line); content: ''; }
 .field-icon { position: relative; display: block; }
 .field-icon > svg { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 .field-icon input { padding-left: 40px; }
