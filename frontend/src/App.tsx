@@ -273,6 +273,32 @@ function App() {
     }
   }
 
+  async function handleGoogle() {
+    if (authBusy) return
+    setAuthError('')
+    setAuthNotice('')
+    if (!supabase) {
+      setAuthError('Configura VITE_SUPABASE_URL y VITE_SUPABASE_PUBLISHABLE_KEY en frontend/.env.local.')
+      return
+    }
+    setAuthBusy(true)
+    try {
+      // El navegador sale a Google y vuelve aquí; onAuthStateChange toma la sesión.
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: new URL('/', window.location.origin).href },
+      })
+      if (error) {
+        setAuthError(error.code === 'provider_disabled'
+          ? 'El acceso con Google no está activado en Supabase.' : error.message)
+        setAuthBusy(false)
+      }
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'No se pudo conectar con Google.')
+      setAuthBusy(false)
+    }
+  }
+
   async function handleSignOut() {
     if (!supabase) return
     const { error } = await supabase.auth.signOut({ scope: 'local' })
@@ -389,6 +415,9 @@ function App() {
               Tienes una invitación. Inicia sesión o regístrate con el correo invitado para aceptarla.
             </p>}
             {authNotice && <p className="form-notice" role="status">{authNotice}</p>}
+            <button type="button" className="button button-outline access-google" disabled={authBusy}
+              onClick={() => void handleGoogle()}>Continuar con Google</button>
+            <p className="access-divider"><span>o con tu correo</span></p>
             <form className="access-form" onSubmit={handleAuth} aria-labelledby="auth-title">
               {registering && <label htmlFor="auth-name">Nombre completo
                 <input id="auth-name" autoComplete="name" value={authName} maxLength={120}
@@ -429,8 +458,10 @@ function App() {
   const canUpload = activeProject && !activeProject.archivado && (hasBaseVersion ? canUploadProposal : canUploadBase)
   const uploadVersionLabel = hasBaseVersion ? 'Nueva propuesta' : 'Subir el primer modelo'
   const pendientes = lines.filter(sinDecidir)
-  const userName = typeof session.user.user_metadata.nombre === 'string'
-    ? session.user.user_metadata.nombre : session.user.email ?? 'Mi cuenta'
+  const metadata = session.user.user_metadata
+  const userName = [metadata.nombre, metadata.full_name, metadata.name]
+    .find((valor): valor is string => typeof valor === 'string' && valor.trim() !== '')
+    ?? session.user.email ?? 'Mi cuenta'
 
   return <div className="site-page">
     <Atmosphere />
@@ -542,7 +573,12 @@ function App() {
               </>)}
             {activeView === 'history' && (!currentData?.versions ? null : <Versiones key={activeProject.id}
               versions={versions} proposals={proposals} mainVersionId={activeProject.version_principal_id}
-              projectName={activeProject.nombre} token={token} authors={authors} openProposal={openProposal} />)}
+              projectName={activeProject.nombre} token={token} authors={authors} openProposal={openProposal}
+              projectId={activeProject.id} canRestore={canUploadBase && !activeProject.archivado}
+              onRestored={(message) => {
+                setSuccessMessage(message)
+                setReload((value) => value + 1)
+              }} />)}
             {activeView === 'members' && <Equipo key={activeProject.id} projectId={activeProject.id} token={token}
               role={activeProject.mi_rol} accountId={session.user.id} archived={activeProject.archivado} />}
             {activeView === 'settings' && activeProject.mi_rol === 'propietario' &&
