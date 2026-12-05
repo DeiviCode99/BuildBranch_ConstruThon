@@ -78,6 +78,60 @@ export interface Revision {
   creado_en: string
 }
 
+export type Eleccion = 'principal' | 'rama' | 'ambos'
+
+export interface ElementoResumen {
+  tipo_ifc: string
+  nombre: string | null
+  nivel: string | null
+  material: string | null
+  propiedades: Record<string, unknown>
+  posicion: number[] | null
+  dimensiones: number[] | null
+}
+
+export interface Conflicto {
+  clave: string
+  tipo: 'mismo_elemento' | 'eliminado_modificado' | 'colision'
+  global_id: string
+  otro_global_id: string | null
+  titulo: string
+  explicacion: string
+  opciones: Eleccion[]
+  base: ElementoResumen | null
+  principal: ElementoResumen | null
+  rama: ElementoResumen | null
+  penetracion_mm: number | null
+  zona: number[] | null
+  eleccion: Eleccion | null
+  motivo: string | null
+}
+
+export interface EstadoFusion {
+  propuesta_id: string
+  version_principal_id: string
+  version_principal_numero: number
+  base_revision_id: string
+  principal_revision_id: string
+  rama_revision_id: string
+  requiere_fusion: boolean
+  conflictos: Conflicto[]
+  pendientes: number
+  cambios_principal: { global_id: string; tipo: string; clases: string[]; nombre: string }[]
+  puede_resolver: boolean
+}
+
+export interface VistaPrevia { ifc_url: string; geometria_url: string }
+
+export interface Invitation {
+  id: string
+  correo: string
+  rol: string
+  disciplina: string
+  codigo: string
+  vence_en: string
+}
+
 export interface ProposalDetail {
   propuesta: Proposal
   revisiones: Revision[]
@@ -109,6 +163,7 @@ export interface Notice {
 export interface ProjectMember {
   usuario_id: string
   nombre: string
+  correo: string
   rol: string
   disciplina: string
   empresa?: string | null
@@ -227,6 +282,45 @@ export const buildBranchApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tipo, comentario: comentario || null }),
     }),
+  merge: (proposalId: string, token: string, signal?: AbortSignal) =>
+    request<EstadoFusion>('/propuestas/' + proposalId + '/fusion', token, { signal }),
+  resolveConflict: (state: EstadoFusion, token: string, clave: string, eleccion: Eleccion, motivo: string) =>
+    request<EstadoFusion>('/propuestas/' + state.propuesta_id + '/fusion/resoluciones', token, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        clave, eleccion, motivo: motivo.trim() || null,
+        revision_id: state.rama_revision_id, version_principal_id: state.version_principal_id,
+      }),
+    }),
+  previewMerge: (proposalId: string, token: string) =>
+    request<VistaPrevia>('/propuestas/' + proposalId + '/fusion/vista-previa', token, { method: 'POST' }),
+  uploadRevision: (proposalId: string, token: string, file: File, message: string) => {
+    const form = new FormData()
+    form.set('archivo', file)
+    if (message.trim()) form.set('mensaje', message.trim())
+    return request<Revision>('/propuestas/' + proposalId + '/revisiones', token, { method: 'POST', body: form })
+  },
+  invitations: (projectId: string, token: string, signal?: AbortSignal) =>
+    request<Invitation[]>('/proyectos/' + projectId + '/invitaciones', token, { signal }),
+  invite: (projectId: string, token: string, correo: string, rol: string, disciplina: string) =>
+    request<Invitation>('/proyectos/' + projectId + '/invitaciones', token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ correo, rol, disciplina }),
+    }),
+  cancelInvitation: (projectId: string, token: string, id: string) =>
+    request<void>('/proyectos/' + projectId + '/invitaciones/' + id, token, { method: 'DELETE' }),
+  acceptInvitation: (codigo: string, token: string) =>
+    request<{ proyecto_id: string; rol: string }>('/invitaciones/' + encodeURIComponent(codigo) + '/aceptar', token, { method: 'POST' }),
+  updateMember: (projectId: string, token: string, userId: string, changes: { rol?: string; disciplina?: string }) =>
+    request<ProjectMember>('/proyectos/' + projectId + '/miembros/' + userId, token, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(changes),
+    }),
+  removeMember: (projectId: string, token: string, userId: string) =>
+    request<void>('/proyectos/' + projectId + '/miembros/' + userId, token, { method: 'DELETE' }),
   clashes: (projectId: string, token: string) =>
     request<Clash[]>('/proyectos/' + projectId + '/choques', token),
   versions: (projectId: string, token: string) =>

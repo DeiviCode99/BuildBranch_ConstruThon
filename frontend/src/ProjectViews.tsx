@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, Download, GitCommitHorizontal } from 'lucide-react'
 import {
-  buildBranchApi, type Clash, type ProjectVersion, type Proposal, type ProposalDetail,
+  buildBranchApi, type Clash, type EstadoFusion, type ProjectVersion, type Proposal, type ProposalDetail,
 } from './lib/api'
-import { ModelViewer } from './ModelViewer'
+import { Comparacion } from './Comparacion'
+import { Conflictos } from './Conflictos'
 
 export function DownloadMainVersion({ projectId, token }: { projectId: string; token: string }) {
   const [busy, setBusy] = useState(false)
@@ -50,7 +51,10 @@ const labels: Record<string, string> = {
   abierto: 'Abierta', por_ajustar: 'Por ajustar', cerrado: 'Cerrada',
   baja: 'Baja', media: 'Media', alta: 'Alta',
   agregado: 'Agregado', modificado: 'Modificado', eliminado: 'Eliminado',
-  aprobacion: 'Aprobación', rechazo: 'Rechazo', mismo_elemento: 'Cambios sobre el mismo elemento',
+  aprobacion: 'Aprobación', rechazo: 'Rechazo', mismo_elemento: 'Conflicto potencial: mismo objeto',
+  eliminado_modificado: 'Conflicto potencial: eliminado contra modificado',
+  interferencia_entre_propuestas: 'Conflicto potencial: colisión entre propuestas',
+  interferencia: 'Interferencia con la versión base',
 }
 
 function label(value: string) {
@@ -136,10 +140,22 @@ function ClashCard({ clash, openProposal }: { clash: Clash; openProposal: (id: s
 export function ClashesView({ clashes, openProposal }: {
   clashes: Clash[]; openProposal: (id: string) => void
 }) {
-  if (!clashes.length) return <p className="records-empty">No hay interferencias registradas.</p>
-  return <div className="records-list">
-    {clashes.map((clash) => <ClashCard key={clash.id} clash={clash} openProposal={openProposal} />)}
-  </div>
+  return <ClashGroups clashes={clashes} openProposal={openProposal} />
+}
+
+/** Separa lo que puede impedir juntar dos propuestas de lo que es solo una observación de diseño. */
+function ClashGroups({ clashes, openProposal }: { clashes: Clash[]; openProposal: (id: string) => void }) {
+  const groups = [
+    { title: 'Conflictos potenciales entre propuestas', items: clashes.filter((item) => item.regla !== 'interferencia'),
+      help: 'Todavía no bloquean. Se vuelven conflictos cuando se aprueba una de las dos.', empty: 'No hay conflictos potenciales.' },
+    { title: 'Interferencias', items: clashes.filter((item) => item.regla === 'interferencia'),
+      help: 'Observaciones de diseño contra el modelo base. No son conflictos ni bloquean.', empty: 'No hay interferencias.' },
+  ]
+  return <div className="records-list">{groups.map((group) => <div key={group.title} className="records-list">
+    <div><h3>{group.title} · {group.items.length}</h3><p className="record-muted">{group.help}</p></div>
+    {group.items.length ? group.items.map((clash) => <ClashCard key={clash.id} clash={clash} openProposal={openProposal} />)
+      : <p className="records-empty">{group.empty}</p>}
+  </div>)}</div>
 }
 
 export function VersionsView({ versions, mainVersionId }: {
@@ -169,7 +185,8 @@ export function ProposalsView({ proposals, openProposal }: {
           <span className="record-muted">{label(proposal.disciplina)}</span>
         </span>
         <span className="record-badges">
-          {proposal.desactualizada && <span className="record-badge">Base desactualizada</span>}
+          {proposal.desactualizada && ['abierta', 'ajustes'].includes(proposal.estado)
+            && <span className="record-badge">La principal avanzó</span>}
           <Badge value={proposal.estado} /><ArrowRight size={19} />
         </span>
       </button>
@@ -190,6 +207,25 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
   const [comment, setComment] = useState('')
+  const [merge, setMerge] = useState<EstadoFusion | null>(null)
+  const [mergeError, setMergeError] = useState('')
+  const [upload, setUpload] = useState<File | null>(null)
+
+  const readyRevision = result?.revisiones[0]?.estado === 'lista' ? result.revisiones[0].id : null
+  const active = result && ['abierta', 'ajustes'].includes(result.propuesta.estado)
+
+  useEffect(() => {
+    setMerge(null)
+    setMergeError('')
+    if (!readyRevision || !active) return
+    const controller = new AbortController()
+    buildBranchApi.merge(proposalId, token, controller.signal).then(setMerge).catch((reason: unknown) => {
+      if (!controller.signal.aborted) {
+        setMergeError(reason instanceof Error ? reason.message : 'No se pudieron calcular los conflictos.')
+      }
+    })
+    return () => controller.abort()
+  }, [proposalId, token, readyRevision, active, mainVersionId])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -231,7 +267,9 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
       setActionError('Escribe un comentario para indicar el motivo.')
       return
     }
-    if (type === 'aprobacion' && !window.confirm('¿Aprobar esta revisión como nueva versión principal?')) return
+    if (type === 'aprobacion' && !window.confirm(merge?.requiere_fusion
+      ? '¿Aprobar? Se generará el modelo fusionado y será la nueva versión principal.'
+      : '¿Aprobar esta revisión como nueva versión principal?')) return
     void change(async () => {
       const decision = await buildBranchApi.decideProposal(proposalId, token, type, comment.trim())
       setComment('')
@@ -264,8 +302,10 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
     || (!isOpen ? 'El autor debe subir una revisión con los ajustes solicitados.'
       : latest?.estado === 'error' ? 'El procesamiento del IFC falló. Reprocesa la última revisión.'
       : latest?.estado !== 'lista' ? 'Espera a que el motor termine de procesar el IFC.'
-      : propuesta.desactualizada || propuesta.base_version_id !== mainVersionId
-        ? 'La propuesta parte de una versión principal anterior.' : '')
+      : propuesta.base_version_id === mainVersionId ? ''
+      : !merge ? (mergeError || 'Calculando conflictos con la versión principal…')
+      : merge.pendientes ? `Falta resolver ${merge.pendientes} ${merge.pendientes === 1 ? 'conflicto' : 'conflictos'}.` : '')
+  const main = versions.find((version) => version.id === mainVersionId)
 
   return <div className="record-detail">
     {back}
@@ -275,8 +315,20 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
       </div>
       <Badge value={propuesta.estado} />
     </header>
-    {propuesta.desactualizada && <p className="records-empty">Esta propuesta parte de una versión anterior.</p>}
+    {propuesta.desactualizada && isActive && <p className="records-empty">
+      La versión principal avanzó{main && ` a la v${main.numero}`}. Al aprobar se fusionan los cambios; revisa los conflictos.
+    </p>}
     {actionError && <p className="form-error" role="alert">{actionError}</p>}
+    {latest?.estado === 'lista' && <section className="record-detail-section">
+      <h3>Comparar modelos · Revisión {latest.numero}</h3>
+      <Comparacion key={latest.id} originalId={base?.revision_id} nuevaId={latest.id} token={token} cambios={cambios} />
+    </section>}
+    {isActive && readyRevision && <section className="record-detail-section">
+      <h3>Conflictos con la versión principal</h3>
+      {merge ? <Conflictos estado={merge} token={token} alCambiar={setMerge} />
+        : mergeError ? <p className="form-error" role="alert">{mergeError}</p>
+          : <p role="status">Comparando base, principal y propuesta…</p>}
+    </section>}
     <section className="record-detail-section">
       <h3>Revisar y decidir</h3>
       <div className="project-settings record-card">
@@ -300,6 +352,20 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
           await buildBranchApi.reprocessRevision(latest.id, token)
           return 'Se volvió a solicitar el procesamiento del IFC.'
         })}>Reprocesar última revisión</button>}
+      {isAuthor && isActive && !archived && <form className="record-card project-settings" onSubmit={(event) => {
+        event.preventDefault()
+        const form = event.currentTarget
+        if (upload) void change(async () => {
+          await buildBranchApi.uploadRevision(proposalId, token, upload, '')
+          form.reset()
+          setUpload(null)
+          return 'Revisión subida. Se vuelven a calcular los cambios y los conflictos.'
+        })
+      }}>
+        <label>Subir una revisión corregida (.ifc)
+          <input type="file" accept=".ifc" required onChange={(event) => setUpload(event.target.files?.[0] ?? null)} /></label>
+        <button className="button button-outline" disabled={busy || !upload}>Subir revisión</button>
+      </form>}
       {!latest && <p className="records-empty">Todavía no hay revisiones.</p>}
       <div className="records-list">{revisiones.map((revision) => <article key={revision.id} className="record-card">
         <div className="record-heading"><h4>Revisión {revision.numero}</h4><Badge value={revision.estado} /></div>
@@ -308,10 +374,6 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
         {revision.error && <p className="record-error">{revision.error}</p>}
       </article>)}</div>
     </section>
-    {latest && <section className="record-detail-section">
-      <h3>Modelo 3D · Revisión {latest.numero}</h3>
-      <ModelViewer key={`${latest.id}/${latest.estado}`} revisionId={latest.id} token={token} mode="cambios" />
-    </section>}
     <section className="record-detail-section">
       <h3>Cambios de la última revisión</h3>
       {latest?.estado === 'lista' ? (
@@ -321,12 +383,10 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
       ) : <p className="records-empty">El análisis de cambios todavía no está disponible para esta propuesta.</p>}
     </section>
     <section className="record-detail-section">
-      <h3>Interferencias de la última revisión</h3>
-      {choques.length ? <div className="records-list">{choques.map((clash) =>
-        <ClashCard key={clash.id} clash={projectClash.get(clash.id) ?? clash} openProposal={openProposal} />)}
-      </div> : <p className="records-empty">{latest?.estado === 'lista'
-        ? 'No hay interferencias activas registradas para esta revisión.'
-        : 'El análisis de interferencias todavía no está disponible para esta propuesta.'}</p>}
+      <h3>Alertas de la última revisión</h3>
+      {latest?.estado === 'lista'
+        ? <ClashGroups clashes={choques.map((clash) => projectClash.get(clash.id) ?? clash)} openProposal={openProposal} />
+        : <p className="records-empty">El análisis todavía no está disponible para esta propuesta.</p>}
     </section>
     <section className="record-detail-section">
       <h3>Historial de decisiones</h3>

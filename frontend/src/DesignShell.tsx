@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowRight, Bell, Building2, Check, MessageCircle, Plus, Search, Send, X } from 'lucide-react'
 import {
   buildBranchApi, type AssistantMessage, type AssistantReference, type Notice, type Project,
-  type ProjectMember,
 } from './lib/api'
 import { getSupabaseClient } from './lib/supabase'
 
@@ -46,7 +45,7 @@ export function ProjectsHome({ projects, loading, error, openProject, createProj
 
   return <main className="projects-home">
     <section className="page-intro">
-      <div><h1>Mis proyectos</h1><p>Selecciona un proyecto para revisar sus propuestas, choques y versiones.</p></div>
+      <div><h1>Mis proyectos</h1><p>Selecciona un proyecto para revisar sus propuestas, conflictos y versiones.</p></div>
       <label className="search-field"><Search size={19} aria-hidden="true" />
         <input type="search" aria-label="Buscar proyecto o disciplina" placeholder="Buscar proyecto o disciplina…" value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>
@@ -75,24 +74,6 @@ export function ProjectsHome({ projects, loading, error, openProject, createProj
   </main>
 }
 
-export function ProjectMembers({ projectId, token }: { projectId: string; token: string }) {
-  const [members, setMembers] = useState<ProjectMember[] | null>(null)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    const controller = new AbortController()
-    buildBranchApi.members(projectId, token, controller.signal).then(setMembers).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'No se pudo cargar el equipo.')
-    })
-    return () => controller.abort()
-  }, [projectId, token])
-  if (error) return <p role="alert">{error}</p>
-  if (!members) return <p role="status">Cargando equipo…</p>
-  return <ul className="member-list">{members.map((member) => <li key={member.usuario_id}>
-    <div><strong>{member.nombre}</strong><p>{member.disciplina}{member.empresa && ` · ${member.empresa}`}</p></div>
-    <span className="pill">{roleName(member.rol)}</span>
-  </li>)}</ul>
-}
-
 const activityLabels: Record<string, string> = {
   crear_proyecto: 'Proyecto creado',
   editar_proyecto: 'Configuración actualizada',
@@ -100,6 +81,14 @@ const activityLabels: Record<string, string> = {
   crear_propuesta: 'Propuesta registrada',
   subir_revision: 'Revisión registrada',
   aprobar_propuesta: 'Propuesta aprobada',
+  decidir: 'Decisión sobre una propuesta',
+  resolver_conflicto: 'Conflicto resuelto',
+  invitar: 'Invitación enviada',
+  aceptar_invitacion: 'Se unió una persona',
+  cancelar_invitacion: 'Invitación cancelada',
+  cambiar_rol: 'Rol actualizado',
+  cambiar_disciplina: 'Disciplina actualizada',
+  quitar_miembro: 'Persona retirada del proyecto',
 }
 
 export function ProjectActivity({ projectId, compact = false }: { projectId: string; compact?: boolean }) {
