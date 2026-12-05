@@ -1,9 +1,47 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, GitCommitHorizontal } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Download, GitCommitHorizontal } from 'lucide-react'
 import {
   buildBranchApi, type Clash, type ProjectVersion, type Proposal, type ProposalDetail,
 } from './lib/api'
 import { ModelViewer } from './ModelViewer'
+
+export function DownloadMainVersion({ projectId, token }: { projectId: string; token: string }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function download() {
+    setBusy(true)
+    setError('')
+    try {
+      const project = await buildBranchApi.project(projectId, token)
+      const versions = await buildBranchApi.versions(projectId, token)
+      const current = versions.find((version) => version.id === project.version_principal_id)
+      if (!current) throw new Error('El proyecto no tiene una versión principal disponible.')
+
+      const model = await buildBranchApi.revisionModel(current.revision_id, token)
+      const url = new URL(model.ifc_url)
+      const name = project.nombre.replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '') || 'proyecto'
+      url.searchParams.set('download', `${name}-v${current.numero}.ifc`)
+      const link = document.createElement('a')
+      link.href = url.href
+      link.referrerPolicy = 'no-referrer'
+      document.body.append(link)
+      link.click()
+      link.remove()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo iniciar la descarga del IFC.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div>
+    <button className="button button-outline" disabled={busy} onClick={() => void download()}>
+      <Download size={17} /> {busy ? 'Preparando descarga…' : 'Descargar última versión IFC'}
+    </button>
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </div>
+}
 
 const dateFormat = new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' })
 const labels: Record<string, string> = {

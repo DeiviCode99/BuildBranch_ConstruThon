@@ -12,7 +12,7 @@ import {
 } from './DesignShell'
 import { IfcIllustration } from './IfcIllustration'
 import { ModelViewer } from './ModelViewer'
-import { ClashesView, ProposalView, ProposalsView, VersionsView } from './ProjectViews'
+import { ClashesView, DownloadMainVersion, ProposalView, ProposalsView, VersionsView } from './ProjectViews'
 import { getSupabaseClient, hasSupabaseConfig } from './lib/supabase'
 
 const views = [
@@ -478,7 +478,11 @@ function App() {
                   <button className="button button-outline" onClick={() => navigate('history')}>Ver versiones <ArrowRight size={16} /></button>
                 </footer>
               </section>
-              {currentData?.versions && <section className="glass workspace-panel"><h2>Historial de versión principal</h2>
+              {currentData?.versions && <section className="glass workspace-panel">
+                <div className="section-heading">
+                  <h2>Historial de versión principal</h2>
+                  {hasBaseVersion && <DownloadMainVersion key={activeProject.id} projectId={activeProject.id} token={token} />}
+                </div>
                 <VersionsView versions={versions.slice(0, 3)} mainVersionId={activeProject.version_principal_id} />
               </section>}
               {canUploadBase && <section className="glass workspace-panel"><h2>Actividad reciente</h2>
@@ -513,6 +517,7 @@ function App() {
               : <ProposalsView proposals={proposals} openProposal={openProposal} />)}
             {activeView === 'clashes' && currentData?.clashes && <ClashesView clashes={clashes} openProposal={openProposal} />}
             {activeView === 'history' && <>
+              {hasBaseVersion && <DownloadMainVersion key={activeProject.id} projectId={activeProject.id} token={token} />}
               {canUpload ? <div className="record-card">
                 <button className="button button-primary" onClick={() => openUpload(hasBaseVersion ? 'proposal' : 'initial')}>
                   <Upload size={18} /> {uploadVersionLabel}
