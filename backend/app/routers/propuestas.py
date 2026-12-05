@@ -10,7 +10,7 @@ from app.config import get_settings
 from app.db import Db
 from app.schemas.comunes import Rol
 from app.schemas.consultas import PropuestaDetalle
-from app.schemas.decisiones import DecisionCrear, DecisionTomada
+from app.schemas.decisiones import DecisionCrear, DecisionTomada, TipoDecision
 from app.schemas.propuestas import (
     EstadoPropuesta,
     Mensaje,
@@ -20,6 +20,7 @@ from app.schemas.propuestas import (
     Titulo,
 )
 from app.servicios import consultas
+from app.servicios import fusion as servicio_fusion
 from app.servicios.archivos import guardar_revision, leer_ifc
 from app.servicios.bd import llamar_funcion
 from app.servicios.procesamiento import procesar_en_segundo_plano
@@ -115,16 +116,24 @@ def decidir(
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "Solo el propietario o un coordinador deciden propuestas"
         )
-    tomada = llamar_funcion(
-        db,
-        "decidir_propuesta",
-        {
-            "p_propuesta": str(propuesta_id),
-            "p_tipo": datos.tipo,
-            "p_comentario": datos.comentario or None,
-            "p_usuario": str(miembro.usuario_id),
-        },
+    parametros = {
+        "p_propuesta": str(propuesta_id),
+        "p_tipo": datos.tipo,
+        "p_comentario": datos.comentario or None,
+        "p_usuario": str(miembro.usuario_id),
+    }
+    # Si la principal cambió desde que nació la propuesta, primero se genera el IFC fusionado.
+    fusion = (
+        servicio_fusion.preparar_aprobacion(db, miembro, propuesta_id)
+        if datos.tipo == TipoDecision.APROBACION
+        else None
     )
+    try:
+        tomada = llamar_funcion(db, "decidir_propuesta", parametros | (fusion or {}))
+    except Exception:
+        if fusion:
+            servicio_fusion.descartar(db, fusion["p_revision_fusion"])
+        raise
     return DecisionTomada.model_validate(tomada)
 
 

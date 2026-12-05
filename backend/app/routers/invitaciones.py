@@ -3,13 +3,14 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 
 from app.auth import EsAdministrador, UsuarioActual
 from app.config import get_settings
 from app.db import Db
 from app.schemas.comunes import Rol
 from app.schemas.invitaciones import Invitacion, InvitacionAceptada, InvitacionCrear
+from app.servicios.actividad import registrar_actividad
 from app.servicios.bd import llamar_funcion
 
 router = APIRouter(tags=["invitaciones"])
@@ -64,6 +65,35 @@ def listar_invitaciones_pendientes(
     ahora = datetime.now(UTC)
     invitaciones = [_con_enlace(fila) for fila in respuesta.data]
     return [i for i in invitaciones if i.vence_en > ahora]
+
+
+@router.delete(
+    "/proyectos/{proyecto_id}/invitaciones/{invitacion_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def cancelar_invitacion(
+    proyecto_id: UUID, invitacion_id: UUID, miembro: EsAdministrador, db: Db
+) -> Response:
+    """El enlace deja de servir. Un coordinador solo cancela lo que él podría haber invitado."""
+    consulta = (
+        db.table("invitaciones")
+        .update({"estado": "cancelada"})
+        .eq("id", str(invitacion_id))
+        .eq("proyecto_id", str(proyecto_id))
+        .eq("estado", "pendiente")
+    )
+    if miembro.rol == Rol.COORDINADOR:
+        consulta = consulta.in_("rol", sorted(ROLES_QUE_INVITA_EL_COORDINADOR))
+    if not consulta.execute().data:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No hay una invitación pendiente")
+    registrar_actividad(
+        db,
+        proyecto_id,
+        miembro.usuario_id,
+        "cancelar_invitacion",
+        {"invitacion_id": str(invitacion_id)},
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/invitaciones/{codigo}/aceptar", response_model=InvitacionAceptada)

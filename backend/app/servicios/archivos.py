@@ -85,7 +85,10 @@ def rutas_archivos_proyecto(db: Client, proyecto_id: UUID) -> list[str]:
         for fila in filas:
             ruta = fila["archivo_ruta"]
             if ruta.startswith(prefijo) and ".." not in ruta.split("/"):
-                rutas.update((ruta, f"{ruta.rsplit('/', 1)[0]}/geometria.json"))
+                carpeta = ruta.rsplit("/", 1)[0]
+                # previa.*: la vista previa de una fusión, si alguien la pidió
+                nombres = ("geometria.json", "previa.ifc", "previa.json")
+                rutas.update((ruta, *(f"{carpeta}/{nombre}" for nombre in nombres)))
         if len(filas) < pagina:
             return sorted(rutas)
         desde += pagina

@@ -150,6 +150,8 @@ def test_eliminar_proyecto_limpia_solo_sus_archivos(api):
     assert {ruta_borrada.split("/", 1)[1] for ruta_borrada in base.borrados} == {
         ruta,
         f"{carpeta}/geometria.json",
+        f"{carpeta}/previa.ifc",
+        f"{carpeta}/previa.json",
     }
 
 

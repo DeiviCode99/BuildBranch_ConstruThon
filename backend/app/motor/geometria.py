@@ -30,6 +30,16 @@ def _ficha(elemento: ElementoIfc, cambio: str | None = None) -> dict[str, Any]:
     }
 
 
+def _con_anterior(ficha: dict, cambio: Cambio | None, base: dict[str, ElementoIfc]) -> dict:
+    """Para lo modificado: qué clase de cambio fue y dónde estaba antes (la silueta del visor)."""
+    if cambio is None or cambio.tipo != "modificado":
+        return ficha
+    anterior = base.get(cambio.global_id)
+    clases = cambio.propiedades.get("clases", [])
+    movio = anterior is not None and {"movido", "redimensionado"} & set(clases)
+    return {**ficha, "clases": clases, "antes_bbox": _caja(anterior.bbox) if movio else None}
+
+
 def _caja_total(elementos) -> list[float] | None:
     cajas = [e.bbox for e in elementos if e.bbox]
     if not cajas:
@@ -47,6 +57,7 @@ def armar_geometria(
     choques: list[Choque],
 ) -> dict[str, Any]:
     tipo_de = {c.global_id: c.tipo for c in cambios}
+    cambio_de = {c.global_id: c for c in cambios}
     eliminados = [base[c.global_id] for c in cambios if c.tipo == "eliminado"]
     return {
         "version": VERSION_FORMATO,
@@ -54,7 +65,7 @@ def armar_geometria(
         "unidades": "m",
         "caja": _caja_total(nuevo.values()),
         "elementos": [
-            _ficha(e, tipo_de.get(e.global_id))
+            _con_anterior(_ficha(e, tipo_de.get(e.global_id)), cambio_de.get(e.global_id), base)
             for e in sorted(nuevo.values(), key=lambda e: e.global_id)
         ],
         "eliminados": [{k: v for k, v in _ficha(e).items() if k != "cambio"} for e in eliminados],

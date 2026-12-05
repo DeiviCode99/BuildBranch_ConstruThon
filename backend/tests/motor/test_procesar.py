@@ -177,7 +177,7 @@ def test_una_propuesta_que_choca_guarda_el_choque_contra_la_base_y_avisa(repo):
         "choque_detectado",
         "/propuestas/prop-1",
     )
-    assert "1 choque" in aviso["titulo"]
+    assert "1 interferencia" in aviso["titulo"]
 
 
 def test_dos_propuestas_sobre_el_mismo_elemento_chocan_y_se_avisa_a_ambas(repo):
