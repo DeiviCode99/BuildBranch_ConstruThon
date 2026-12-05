@@ -61,26 +61,54 @@ function Badge({ value }: { value: string }) {
   return <span className="record-badge" data-status={value}>{label(value)}</span>
 }
 
-function formatValue(value: unknown): string {
-  if (value === null || value === undefined) return 'Sin valor'
-  if (typeof value === 'boolean') return value ? 'Sí' : 'No'
-  return typeof value === 'object' ? JSON.stringify(value) : String(value)
-}
-
 function asFields(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : {}
 }
 
-function Properties({ fields }: { fields: Record<string, unknown> }) {
-  const entries = Object.entries(fields)
-  if (!entries.length) return <p className="record-muted">Sin valores registrados.</p>
+const changeFields = [
+  ['nombre', 'Nombre'], ['nivel', 'Nivel'], ['material', 'Material'],
+  ['posicion', 'Posición del centro'], ['dimensiones', 'Dimensiones'],
+] as const
+
+const lengthFormat = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 3 })
+
+function readableValue(value: unknown): string {
+  if (typeof value === 'string') return value.trim()
+  if (Array.isArray(value) && value.length === 3 && value.every((item) => typeof item === 'number')) {
+    return value.map((item, index) => `${['X', 'Y', 'Z'][index]} ${lengthFormat.format(item)} m`).join(' · ')
+  }
+  return ''
+}
+
+function Properties({ entries, empty }: { entries: [string, string][]; empty: string }) {
+  if (!entries.length) return <p className="record-muted">{empty}</p>
   return <dl className="record-properties">
     {entries.map(([name, value]) => <div key={name}>
-      <dt>{name.replace(/_mm$/, ' (mm)').replaceAll('_', ' ')}</dt>
-      <dd>{formatValue(value)}</dd>
+      <dt>{name}</dt>
+      <dd>{value || 'Sin dato'}</dd>
     </div>)}
   </dl>
+}
+
+function ChangeCard({ change }: { change: ProposalDetail['cambios'][number] }) {
+  const before = asFields(change.propiedades.antes)
+  const after = asFields(change.propiedades.despues)
+  const name = readableValue(after.nombre) || readableValue(before.nombre) || 'Elemento del modelo'
+  const fields = changeFields.map(([key, title]) => ({
+    title, before: readableValue(before[key]), after: readableValue(after[key]),
+  })).filter((field) => field.before !== field.after)
+
+  return <article className="record-card">
+    <div className="record-heading"><h4>{name}</h4><Badge value={change.tipo} /></div>
+    {fields.length > 0 ? <div className="record-comparison">
+      <div><h5>Antes</h5><Properties entries={change.tipo === 'agregado' ? [] : fields.map((field) => [field.title, field.before])}
+        empty="El elemento aún no existía." /></div>
+      <div><h5>Después</h5><Properties entries={change.tipo === 'eliminado' ? [] : fields.map((field) => [field.title, field.after])}
+        empty="El elemento se eliminó de esta revisión." /></div>
+    </div> : change.tipo === 'modificado' &&
+      <p className="record-muted">El análisis detectó cambios en otros datos del modelo.</p>}
+  </article>
 }
 
 function ClashCard({ clash, openProposal }: { clash: Clash; openProposal: (id: string) => void }) {
@@ -287,13 +315,9 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
     <section className="record-detail-section">
       <h3>Cambios de la última revisión</h3>
       {latest?.estado === 'lista' ? (
-        cambios.length ? <div className="records-list">{cambios.map((change) => <article key={change.global_id} className="record-card">
-          <div className="record-heading"><h4>{change.global_id}</h4><Badge value={change.tipo} /></div>
-          <div className="record-comparison">
-            <div><h5>Antes</h5><Properties fields={asFields(change.propiedades.antes)} /></div>
-            <div><h5>Después</h5><Properties fields={asFields(change.propiedades.despues)} /></div>
-          </div>
-        </article>)}</div> : <p className="records-empty">No hay cambios registrados en esta revisión.</p>
+        cambios.length ? <div className="records-list">{cambios.map((change) =>
+          <ChangeCard key={change.global_id} change={change} />)}</div>
+          : <p className="records-empty">No hay cambios registrados en esta revisión.</p>
       ) : <p className="records-empty">El análisis de cambios todavía no está disponible para esta propuesta.</p>}
     </section>
     <section className="record-detail-section">
