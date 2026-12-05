@@ -1,0 +1,191 @@
+import { useEffect, useState } from 'react'
+import { ArrowLeft, ArrowRight, GitCommitHorizontal } from 'lucide-react'
+import {
+  buildBranchApi, type Clash, type ProjectVersion, type Proposal, type ProposalDetail,
+} from './lib/api'
+
+const dateFormat = new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' })
+const labels: Record<string, string> = {
+  abierta: 'Abierta', ajustes: 'Requiere ajustes', aprobada: 'Aprobada', rechazada: 'Rechazada',
+  procesando: 'En procesamiento', lista: 'Lista', error: 'Error de procesamiento',
+  abierto: 'Abierta', por_ajustar: 'Por ajustar', cerrado: 'Cerrada',
+  baja: 'Baja', media: 'Media', alta: 'Alta',
+  agregado: 'Agregado', modificado: 'Modificado', eliminado: 'Eliminado',
+  aprobacion: 'Aprobación', rechazo: 'Rechazo', mismo_elemento: 'Cambios sobre el mismo elemento',
+}
+
+function label(value: string) {
+  return labels[value] ?? value.replaceAll('_', ' ')
+}
+
+function Badge({ value }: { value: string }) {
+  return <span className="record-badge" data-status={value}>{label(value)}</span>
+}
+
+function formatValue(value: unknown): string {
+  if (value === null || value === undefined) return 'Sin valor'
+  if (typeof value === 'boolean') return value ? 'Sí' : 'No'
+  return typeof value === 'object' ? JSON.stringify(value) : String(value)
+}
+
+function asFields(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : {}
+}
+
+function Properties({ fields }: { fields: Record<string, unknown> }) {
+  const entries = Object.entries(fields)
+  if (!entries.length) return <p className="record-muted">Sin valores registrados.</p>
+  return <dl className="record-properties">
+    {entries.map(([name, value]) => <div key={name}>
+      <dt>{name.replace(/_mm$/, ' (mm)').replaceAll('_', ' ')}</dt>
+      <dd>{formatValue(value)}</dd>
+    </div>)}
+  </dl>
+}
+
+function ClashCard({ clash, openProposal }: { clash: Clash; openProposal: (id: string) => void }) {
+  const name = typeof clash.propiedades.elemento === 'string'
+    ? clash.propiedades.elemento : clash.global_id
+  return <article className="record-card">
+    <div className="record-heading">
+      <div><h3>{name}</h3><p className="record-muted">{label(clash.regla)}</p></div>
+      <div className="record-badges"><Badge value={clash.estado} /><Badge value={clash.severidad} /></div>
+    </div>
+    <p>Severidad {label(clash.severidad).toLowerCase()} · {dateFormat.format(new Date(clash.creado_en))}</p>
+    {clash.explicacion && <p>{clash.explicacion}</p>}
+    <div className="record-links">
+      {[clash.revision_a_detalle, clash.revision_b_detalle].map((revision, index) => {
+        const proposal = revision?.propuesta
+        return proposal && <button key={index} type="button" className="button button-outline"
+          onClick={() => openProposal(proposal.id)}>
+          #{proposal.numero} {proposal.titulo} · Rev. {revision.numero} <ArrowRight size={16} />
+        </button>
+      })}
+    </div>
+  </article>
+}
+
+export function ClashesView({ clashes, openProposal }: {
+  clashes: Clash[]; openProposal: (id: string) => void
+}) {
+  if (!clashes.length) return <p className="records-empty">No hay interferencias registradas.</p>
+  return <div className="records-list">
+    {clashes.map((clash) => <ClashCard key={clash.id} clash={clash} openProposal={openProposal} />)}
+  </div>
+}
+
+export function VersionsView({ versions, mainVersionId }: {
+  versions: ProjectVersion[]; mainVersionId?: string | null
+}) {
+  if (!versions.length) return <p className="records-empty">Este proyecto todavía no tiene versiones publicadas.</p>
+  return <div className="records-list">
+    {versions.map((version) => <article className="record-card" key={version.id}>
+      <div className="record-heading">
+        <h3><GitCommitHorizontal size={20} aria-hidden="true" /> Versión {version.numero}</h3>
+        {version.id === mainVersionId && <span className="record-badge" data-status="lista">Versión principal</span>}
+      </div>
+      <p className="record-muted">{dateFormat.format(new Date(version.aprobada_en))}</p>
+    </article>)}
+  </div>
+}
+
+export function ProposalsView({ proposals, openProposal }: {
+  proposals: Proposal[]; openProposal: (id: string) => void
+}) {
+  if (!proposals.length) return <p className="records-empty">Este proyecto todavía no tiene propuestas.</p>
+  return <ul className="records-list">
+    {proposals.map((proposal) => <li key={proposal.id}>
+      <button className="record-card record-button" onClick={() => openProposal(proposal.id)}>
+        <span>
+          <strong>#{proposal.numero} · {proposal.titulo}</strong>
+          <span className="record-muted">{label(proposal.disciplina)}</span>
+        </span>
+        <span className="record-badges">
+          {proposal.desactualizada && <span className="record-badge">Base desactualizada</span>}
+          <Badge value={proposal.estado} /><ArrowRight size={19} />
+        </span>
+      </button>
+    </li>)}
+  </ul>
+}
+
+export function ProposalView({ proposalId, token, versions, clashes, goBack, openProposal }: {
+  proposalId: string; token: string; versions: ProjectVersion[]; clashes: Clash[]
+  goBack: () => void; openProposal: (id: string) => void
+}) {
+  const [result, setResult] = useState<ProposalDetail | null>(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    buildBranchApi.proposal(proposalId, token, controller.signal).then((detail) => {
+      if (!controller.signal.aborted) setResult(detail)
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) {
+        setError(reason instanceof Error ? reason.message : 'No se pudo cargar la propuesta.')
+      }
+    })
+    return () => controller.abort()
+  }, [proposalId, token, attempt])
+
+  const back = <button className="button button-outline" onClick={goBack}><ArrowLeft size={17} /> Volver a propuestas</button>
+  if (error) return <div className="record-detail">{back}<p role="alert">{error}</p>
+    <button className="button button-outline" onClick={() => { setError(''); setAttempt(attempt + 1) }}>Reintentar</button>
+  </div>
+  if (!result) return <div className="record-detail">{back}<p role="status">Cargando propuesta…</p></div>
+  const { propuesta, revisiones, cambios, choques, decisiones } = result
+  const latest = revisiones[0]
+  const base = versions.find((version) => version.id === propuesta.base_version_id)
+  const projectClash = new Map(clashes.map((clash) => [clash.id, clash]))
+
+  return <div className="record-detail">
+    {back}
+    <header className="record-detail-header">
+      <div><h2>#{propuesta.numero} · {propuesta.titulo}</h2>
+        <p className="record-muted">{label(propuesta.disciplina)}{base && ` · Base: versión ${base.numero}`}</p>
+      </div>
+      <Badge value={propuesta.estado} />
+    </header>
+    {propuesta.desactualizada && <p className="records-empty">Esta propuesta parte de una versión anterior.</p>}
+    <section className="record-detail-section">
+      <h3>Revisiones</h3>
+      {!latest && <p className="records-empty">Todavía no hay revisiones.</p>}
+      <div className="records-list">{revisiones.map((revision) => <article key={revision.id} className="record-card">
+        <div className="record-heading"><h4>Revisión {revision.numero}</h4><Badge value={revision.estado} /></div>
+        <p className="record-muted">{dateFormat.format(new Date(revision.creado_en))}</p>
+        {revision.mensaje && <p>{revision.mensaje}</p>}
+        {revision.error && <p className="record-error">{revision.error}</p>}
+      </article>)}</div>
+    </section>
+    <section className="record-detail-section">
+      <h3>Cambios de la última revisión</h3>
+      {latest?.estado === 'lista' ? (
+        cambios.length ? <div className="records-list">{cambios.map((change) => <article key={change.global_id} className="record-card">
+          <div className="record-heading"><h4>{change.global_id}</h4><Badge value={change.tipo} /></div>
+          <div className="record-comparison">
+            <div><h5>Antes</h5><Properties fields={asFields(change.propiedades.antes)} /></div>
+            <div><h5>Después</h5><Properties fields={asFields(change.propiedades.despues)} /></div>
+          </div>
+        </article>)}</div> : <p className="records-empty">No hay cambios registrados en esta revisión.</p>
+      ) : <p className="records-empty">El análisis de cambios todavía no está disponible para esta propuesta.</p>}
+    </section>
+    <section className="record-detail-section">
+      <h3>Interferencias de la última revisión</h3>
+      {choques.length ? <div className="records-list">{choques.map((clash) =>
+        <ClashCard key={clash.id} clash={projectClash.get(clash.id) ?? clash} openProposal={openProposal} />)}
+      </div> : <p className="records-empty">{latest?.estado === 'lista'
+        ? 'No hay interferencias activas registradas para esta revisión.'
+        : 'El análisis de interferencias todavía no está disponible para esta propuesta.'}</p>}
+    </section>
+    <section className="record-detail-section">
+      <h3>Decisiones</h3>
+      {decisiones.length ? <div className="records-list">{decisiones.map((decision) => <article key={decision.id} className="record-card">
+        <div className="record-heading"><h4>{label(decision.tipo)}</h4>
+          <time className="record-muted">{dateFormat.format(new Date(decision.fecha))}</time></div>
+        {decision.comentario && <p>{decision.comentario}</p>}
+      </article>)}</div> : <p className="records-empty">Todavía no hay decisiones para esta propuesta.</p>}
+    </section>
+  </div>
+}

@@ -22,6 +22,7 @@ node_modules/
 dist/
 build/
 .vercel/
+/frontend/chat-local/
 
 # Supabase CLI (archivos locales)
 backend/supabase/.temp/

@@ -1,6 +1,7 @@
 """Configuración leída de variables de entorno o del archivo backend/.env."""
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -14,6 +15,10 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = ""
 
     llm_api_key: str = ""
+    llm_model: str = "claude-haiku-5-5"
+    llm_provider: Literal["gemini", "claude"] = "gemini"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
 
     cors_origenes: str = "http://localhost:5173"
     frontend_url: str = "http://localhost:5173"  # para armar enlaces de invitación

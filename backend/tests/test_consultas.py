@@ -112,6 +112,51 @@ def test_choques_del_proyecto_filtrados_por_estado(api):
     assert ("eq", ("estado", "por_ajustar")) in filtros(base, "choques")
 
 
+def test_choque_expone_propuesta_y_revision_solo_del_proyecto(api):
+    base = BaseFalsa(
+        {
+            ("choques", "select"): respuesta([choque()]),
+            ("revisiones", "select"): respuesta(
+                [
+                    {
+                        "id": REV_1,
+                        "numero": 1,
+                        "estado": "lista",
+                        "propuestas": {
+                            "id": str(PROPUESTA_ID),
+                            "numero": 3,
+                            "titulo": "Refuerzo",
+                            "proyecto_id": str(PROYECTO_ID),
+                        },
+                    },
+                    {
+                        "id": REV_2,
+                        "numero": 1,
+                        "estado": "lista",
+                        "propuestas": {
+                            "id": str(uuid4()),
+                            "numero": 1,
+                            "titulo": "Ajena",
+                            "proyecto_id": str(uuid4()),
+                        },
+                    },
+                ]
+            ),
+        }
+    )
+    r = api(base, Rol.LECTOR).get(f"/proyectos/{PROYECTO_ID}/choques")
+    assert r.status_code == 200
+    (registro,) = r.json()
+    assert registro["revision_a"] == REV_1
+    assert registro["revision_a_detalle"]["propuesta"] == {
+        "id": str(PROPUESTA_ID),
+        "numero": 3,
+        "titulo": "Refuerzo",
+    }
+    assert registro["revision_b_detalle"]["propuesta"] is None
+    assert ("eq", ("proyecto_id", str(PROYECTO_ID))) in filtros(base, "revisiones")
+
+
 def test_choques_con_estado_invalido_es_422(api):
     assert api(BaseFalsa()).get(f"/proyectos/{PROYECTO_ID}/choques?estado=raro").status_code == 422
 

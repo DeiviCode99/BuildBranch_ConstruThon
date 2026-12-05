@@ -6,16 +6,14 @@ from fastapi import APIRouter
 
 from app.auth import EsMiembro
 from app.db import Db
-from app.schemas.consultas import Choque, EstadoChoque
+from app.schemas.consultas import ChoqueConRevisiones, EstadoChoque
+from app.servicios import consultas
 
 router = APIRouter(tags=["choques"])
 
 
-@router.get("/proyectos/{proyecto_id}/choques", response_model=list[Choque])
+@router.get("/proyectos/{proyecto_id}/choques", response_model=list[ChoqueConRevisiones])
 def listar_choques(
     proyecto_id: UUID, miembro: EsMiembro, db: Db, estado: EstadoChoque | None = None
-) -> list[Choque]:
-    consulta = db.table("choques").select("*").eq("proyecto_id", str(proyecto_id))
-    if estado:
-        consulta = consulta.eq("estado", estado)
-    return consulta.order("creado_en", desc=True).execute().data
+) -> list[ChoqueConRevisiones]:
+    return consultas.choques_con_revisiones(db, miembro.proyecto_id, estado)
