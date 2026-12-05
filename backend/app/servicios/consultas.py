@@ -69,7 +69,7 @@ def listar_decisiones(db: Client, propuesta_id: UUID, limite: int | None = None)
 def consultar_versiones(db: Client, proyecto_id: UUID) -> list[Version]:
     filas = (
         db.table("versiones")
-        .select("id, numero, revision_id, aprobada_por, aprobada_en")
+        .select("id, numero, revision_id, aprobada_por, aprobada_en, restaurada_de")
         .eq("proyecto_id", str(proyecto_id))
         .order("numero", desc=True)
         .execute()
