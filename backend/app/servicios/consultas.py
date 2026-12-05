@@ -111,7 +111,12 @@ def choques_con_revisiones(
     for lote in batched(ids, 100):
         revisiones = (
             db.table("revisiones")
-            .select("id, numero, estado, propuestas(id, numero, titulo, proyecto_id)")
+            # revisiones tiene dos llaves hacia propuestas (propuesta_id y fusion_de):
+            # hay que nombrar cuál usar o Supabase responde con error de ambigüedad.
+            .select(
+                "id, numero, estado, "
+                "propuestas!revisiones_propuesta_id_fkey(id, numero, titulo, proyecto_id)"
+            )
             .eq("proyecto_id", proyecto)
             .in_("id", list(lote))
             .execute()
