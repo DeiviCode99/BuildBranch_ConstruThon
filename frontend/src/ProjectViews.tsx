@@ -201,9 +201,18 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
   const canCoordinate = role === 'propietario' || role === 'coordinador'
   const isOpen = propuesta.estado === 'abierta'
   const isActive = isOpen || propuesta.estado === 'ajustes'
-  const canDecide = !archived && canCoordinate && !isAuthor && isActive && Boolean(latest)
-  const canApprove = isOpen && latest?.estado === 'lista' && !propuesta.desactualizada
-    && propuesta.base_version_id === mainVersionId
+  const decisionBlock = archived ? 'El proyecto está archivado.'
+    : !isActive ? 'Esta propuesta ya tiene una decisión definitiva.'
+    : isAuthor ? 'Tú creaste esta propuesta. Debe revisarla otra cuenta con rol de propietario o coordinador.'
+    : !canCoordinate ? 'Solo un propietario o coordinador del proyecto puede tomar la decisión.'
+    : !latest ? 'La propuesta necesita una revisión IFC.'
+    : ''
+  const approvalBlock = decisionBlock
+    || (!isOpen ? 'El autor debe subir una revisión con los ajustes solicitados.'
+      : latest?.estado === 'error' ? 'El procesamiento del IFC falló. Reprocesa la última revisión.'
+      : latest?.estado !== 'lista' ? 'Espera a que el motor termine de procesar el IFC.'
+      : propuesta.desactualizada || propuesta.base_version_id !== mainVersionId
+        ? 'La propuesta parte de una versión principal anterior.' : '')
 
   return <div className="record-detail">
     {back}
@@ -215,6 +224,22 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
     </header>
     {propuesta.desactualizada && <p className="records-empty">Esta propuesta parte de una versión anterior.</p>}
     {actionError && <p className="form-error" role="alert">{actionError}</p>}
+    <section className="record-detail-section">
+      <h3>Revisar y decidir</h3>
+      <div className="project-settings record-card">
+        {!decisionBlock && <label>Comentario de la decisión<textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={2000} rows={3} /></label>}
+        {approvalBlock && <p className="record-muted" id="approval-block">{approvalBlock}</p>}
+        <div className="record-links">
+          {isActive && <button className="button button-primary" disabled={busy || Boolean(approvalBlock)}
+            aria-describedby={approvalBlock ? 'approval-block' : undefined}
+            onClick={() => decide('aprobacion')}>Aprobar como versión principal</button>}
+          {!decisionBlock && <>
+            <button className="button button-outline" disabled={busy || !isOpen} onClick={() => decide('ajustes')}>Pedir ajustes</button>
+            <button className="button button-outline" disabled={busy} onClick={() => decide('rechazo')}>Rechazar</button>
+          </>}
+        </div>
+      </div>
+    </section>
     <section className="record-detail-section">
       <h3>Revisiones</h3>
       {isAuthor && isActive && !archived && <form className="project-settings record-card" onSubmit={upload}>
@@ -260,17 +285,7 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
         : 'El análisis de interferencias todavía no está disponible para esta propuesta.'}</p>}
     </section>
     <section className="record-detail-section">
-      <h3>Decisiones</h3>
-      {canDecide && <div className="project-settings record-card">
-        <label>Comentario de la decisión<textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={2000} rows={3} /></label>
-        {!canApprove && <p className="record-muted">Para aprobar, la propuesta debe estar abierta, al día con la versión principal y con su última revisión lista.</p>}
-        <div className="record-links">
-          <button className="button button-primary" disabled={busy || !canApprove} onClick={() => decide('aprobacion')}>Aprobar como versión principal</button>
-          <button className="button button-outline" disabled={busy || !isOpen} onClick={() => decide('ajustes')}>Pedir ajustes</button>
-          <button className="button button-outline" disabled={busy} onClick={() => decide('rechazo')}>Rechazar</button>
-        </div>
-      </div>}
-      {isActive && canCoordinate && isAuthor && <p className="record-muted">Otro propietario o coordinador debe decidir sobre tu propuesta.</p>}
+      <h3>Historial de decisiones</h3>
       {decisiones.length ? <div className="records-list">{decisiones.map((decision) => <article key={decision.id} className="record-card">
         <div className="record-heading"><h4>{label(decision.tipo)}</h4>
           <time className="record-muted">{dateFormat.format(new Date(decision.fecha))}</time></div>
