@@ -15,7 +15,7 @@ from typing import Any
 
 from app.motor.choques import TOLERANCIA_M, _zona, cambia_geometria, penetracion
 from app.motor.diferencias import Cambio, comparar
-from app.motor.modelo import ElementoIfc
+from app.motor.modelo import ElementoIfc, distancia
 
 Modelo = dict[str, ElementoIfc]
 
@@ -53,11 +53,11 @@ class Analisis:
 
 
 _VERBOS = {
-    "agregado": "lo agregó",
-    "eliminado": "lo eliminó",
-    "movido": "lo movió",
-    "redimensionado": "le cambió el tamaño",
-    "datos": "le cambió datos",
+    "agregado": "se agregó",
+    "eliminado": "se eliminó",
+    "movido": "se movió",
+    "redimensionado": "cambió de tamaño",
+    "datos": "cambió de datos",
 }
 
 
@@ -68,7 +68,7 @@ def _que_hizo(cambio: Cambio) -> str:
         frase = _VERBOS[clave]
         if clave == "movido":
             antes, despues = (cambio.propiedades[k]["posicion"] for k in ("antes", "despues"))
-            frase += f" {round(dist(antes, despues) * 100)} cm"
+            frase += f" {distancia(dist(antes, despues))}"
         frases.append(frase)
     return " y ".join(frases)
 
@@ -96,7 +96,8 @@ def _directos(base: Modelo, principal: Modelo, rama: Modelo, mios, suyos) -> lis
                 otro_global_id=None,
                 titulo=nombre,
                 explicacion=(
-                    f"La versión principal {_que_hizo(suyo)} y esta propuesta {_que_hizo(mio)}."
+                    f"En el modelo oficial ya {_que_hizo(suyo)}. "
+                    f"En esta propuesta {_que_hizo(mio)}."
                 ),
                 opciones=(PRINCIPAL, RAMA),
                 base=_resumen(base, gid),
@@ -131,8 +132,8 @@ def _colisiones(base, principal, rama, mios, suyos, compartidos: set[str]) -> li
                     otro_global_id=b,
                     titulo=f"{mio.etiqueta} contra {suyo.etiqueta}",
                     explicacion=(
-                        f"{mio.etiqueta} de esta propuesta atraviesa {mm} mm a "
-                        f"{suyo.etiqueta}, que está en la versión principal."
+                        f"{mio.etiqueta} atraviesa {suyo.etiqueta}, que ya está en el "
+                        f"modelo oficial (se meten {distancia(metros)})."
                     ),
                     opciones=(PRINCIPAL, RAMA, AMBOS),
                     base=_resumen(base, a),

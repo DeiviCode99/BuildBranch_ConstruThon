@@ -70,6 +70,7 @@ class Version(BaseModel):
     revision_id: UUID
     aprobada_por: UUID | None
     aprobada_en: datetime
+    propuesta_id: UUID | None = None  # la propuesta que se publicó como esta versión
 
 
 class ModeloRevision(BaseModel):

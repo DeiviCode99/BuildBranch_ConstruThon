@@ -14,6 +14,33 @@ DECIMALES_MM = 3  # 3 decimales en metros = 1 mm
 def _redondear(valores) -> list[float]:
     return [round(v, DECIMALES_MM) for v in valores]
 
+# Cómo se dice cada tipo IFC cuando el objeto no trae nombre
+TIPOS = {
+    "IfcWall": "Pared",
+    "IfcWallStandardCase": "Pared",
+    "IfcColumn": "Columna",
+    "IfcBeam": "Viga",
+    "IfcSlab": "Losa",
+    "IfcDoor": "Puerta",
+    "IfcWindow": "Ventana",
+    "IfcRoof": "Cubierta",
+    "IfcStair": "Escalera",
+    "IfcPipeSegment": "Tubería",
+    "IfcDuctSegment": "Ducto",
+}
+
+
+def nombre_visible(nombre: str | None, codigo: str | None, tipo_ifc: str | None) -> str:
+    """Cómo se nombra un objeto ante una persona: sin GlobalId ni nombres de clase IFC."""
+    return nombre or codigo or f"{TIPOS.get(tipo_ifc or '', 'Elemento')} sin nombre"
+
+
+def distancia(metros: float) -> str:
+    """'1,5 m' o '20 cm'."""
+    if metros >= 0.995:
+        return f"{metros:.2f}".rstrip("0").rstrip(".").replace(".", ",") + " m"
+    return f"{round(metros * 100)} cm"
+
 
 @dataclass(frozen=True)
 class ElementoIfc:
@@ -78,8 +105,8 @@ class ElementoIfc:
 
     @property
     def etiqueta(self) -> str:
-        """Cómo se nombra el elemento ante una persona: 'Viga V-12 (IfcBeam)'."""
-        return f"{self.nombre or self.codigo or self.global_id} ({self.tipo_ifc})"
+        """Cómo se nombra el elemento ante una persona: 'Viga V-12'."""
+        return nombre_visible(self.nombre, self.codigo, self.tipo_ifc)
 
     def resumen(self) -> dict[str, Any]:
         """Datos que se muestran en el antes/después de un cambio."""

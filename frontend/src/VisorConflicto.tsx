@@ -22,7 +22,7 @@ export function VisorConflicto({ estado, conflicto, token }: {
   const esColision = conflicto.tipo === 'colision'
 
   const capas: { clave: Capa; titulo: string; color: string }[] = [
-    { clave: 'principal', titulo: `Principal v${estado.version_principal_numero}`, color: COLORES.versionPrincipal },
+    { clave: 'principal', titulo: `Modelo oficial (versión ${estado.version_principal_numero})`, color: COLORES.versionPrincipal },
     { clave: 'rama', titulo: 'Esta propuesta', color: COLORES.versionRama },
     ...(esColision ? [{ clave: 'zona' as const, titulo: 'Zona del cruce', color: COLORES.choque }]
       : [{ clave: 'base' as const, titulo: 'Como estaba antes', color: COLORES.anterior }]),

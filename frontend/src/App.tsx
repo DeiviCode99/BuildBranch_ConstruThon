@@ -1,28 +1,30 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft, ArrowRight, AlertTriangle, Box, Building2, Check, Eye, EyeOff, GitBranch,
-  GitCommitHorizontal, History, LockKeyhole, LogOut, Mail, Plus, Settings, Upload, UsersRound, X,
+  ArrowLeft, ArrowRight, Building2, Check, CircleHelp, Eye, EyeOff, GitBranch,
+  GitCommitHorizontal, House, LockKeyhole, LogOut, Mail, Plus, Settings, Upload, UsersRound, X,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import {
-  ApiError, buildBranchApi, type Clash, type Project, type Proposal, type ProjectVersion,
+  ApiError, buildBranchApi, type Clash, type Project, type Proposal, type ProjectMember, type ProjectVersion,
 } from './lib/api'
 import {
-  Assistant, Atmosphere, Brand, Notices, ProjectActivity, ProjectSettings, ProjectsHome,
+  Assistant, Atmosphere, Brand, Notices, ProjectSettings, ProjectsHome,
 } from './DesignShell'
 import { AceptarInvitacion, Equipo, invitacionPendiente, recordarInvitacion } from './Equipo'
 import { IfcIllustration } from './IfcIllustration'
 import { ModelViewer } from './ModelViewer'
-import { ClashesView, DownloadMainVersion, ProposalView, ProposalsView, VersionsView } from './ProjectViews'
+import { DownloadMainVersion } from './ProjectViews'
+import { Versiones } from './Versiones'
+import { Bienvenida, Historia } from './Historia'
+import { Mapa, PanelPropuestas, sinDecidir, Tarjetas, useLineas } from './Mapa'
+import { ProposalView } from './Propuesta'
 import { getSupabaseClient, hasSupabaseConfig } from './lib/supabase'
 
 const views = [
-  { key: 'workspace', label: 'Visor 3D', icon: Box },
+  { key: 'workspace', label: 'Inicio', icon: House },
   { key: 'proposals', label: 'Propuestas', icon: GitBranch },
-  { key: 'clashes', label: 'Conflictos', icon: AlertTriangle },
   { key: 'history', label: 'Versiones', icon: GitCommitHorizontal },
-  { key: 'members', label: 'Miembros y roles', icon: UsersRound },
-  { key: 'activity', label: 'Actividad', icon: History },
+  { key: 'members', label: 'Equipo', icon: UsersRound },
   { key: 'settings', label: 'Configuración', icon: Settings },
 ] as const
 
@@ -72,6 +74,9 @@ function App() {
   const [authName, setAuthName] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null)
+
+  const [showStory, setShowStory] = useState(false)
+  const [team, setTeam] = useState<{ projectId: string; members: ProjectMember[] }>({ projectId: '', members: [] })
 
   const sessionToken = session?.access_token
   const checkedSession = sessionCheck?.token === sessionToken ? sessionCheck : null
@@ -188,6 +193,18 @@ function App() {
     })
     return () => { alive = false }
   }, [accountId, token, projectId, reload])
+
+  useEffect(() => {
+    if (!token || !projectId) return
+    let alive = true
+    buildBranchApi.members(projectId, token).then((members) => {
+      if (alive) setTeam({ projectId, members })
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [token, projectId, reload])
+
+  const authors = new Map((team.projectId === projectId ? team.members : []).map((m) => [m.usuario_id, m.nombre]))
+  const lines = useLineas(proposals, versions, authors, token ?? '', reload)
 
   function navigate(view: ViewKey, proposalId: string | null = null) {
     setActiveView(view)
@@ -324,11 +341,12 @@ function App() {
     try {
       if (uploadMode === 'initial') {
         await buildBranchApi.uploadInitialVersion(activeProject.id, token, selectedIfc, uploadMessage)
-        setSuccessMessage('Versión inicial v1 registrada. Ya puedes subir propuestas sobre esta base.')
-        navigate('history')
+        setSuccessMessage('Listo: ya existe el modelo oficial (versión 1). El equipo puede entregar propuestas.')
+        navigate('workspace')
       } else {
         const result = await buildBranchApi.createProposal(activeProject.id, token, uploadTitle, selectedIfc, uploadMessage)
-        setSuccessMessage('Propuesta #' + result.propuesta.numero + ' registrada.')
+        setSuccessMessage(`Propuesta «${result.propuesta.titulo}» entregada. Estamos leyendo el archivo.`)
+        navigate('workspace')
       }
       setProjectData(null)
       setReload((value) => value + 1)
@@ -408,9 +426,9 @@ function App() {
   const currentVersion = versions.find((item) => item.id === activeProject?.version_principal_id)
   const proposalsOpen = proposals.filter((item) => item.estado === 'abierta' || item.estado === 'ajustes')
   const proposalCount = activeProject?.propuestas_abiertas ?? proposalsOpen.length
-  const clashCount = activeProject?.choques_abiertos ?? clashes.filter((item) => item.estado === 'abierto').length
   const canUpload = activeProject && !activeProject.archivado && (hasBaseVersion ? canUploadProposal : canUploadBase)
-  const uploadVersionLabel = hasBaseVersion ? 'Subir nueva versión IFC' : 'Subir versión inicial IFC'
+  const uploadVersionLabel = hasBaseVersion ? 'Nueva propuesta' : 'Subir el primer modelo'
+  const pendientes = lines.filter(sinDecidir)
   const userName = typeof session.user.user_metadata.nombre === 'string'
     ? session.user.user_metadata.nombre : session.user.email ?? 'Mi cuenta'
 
@@ -421,9 +439,12 @@ function App() {
         <button className="button button-outline back-projects" onClick={() => selectProject('')}><ArrowLeft size={17} /> Mis proyectos</button>
         <Building2 size={21} aria-hidden="true" />
         <span className="project-title">{activeProject.nombre}</span>
-        {currentVersion && <span className="pill teal">v{currentVersion.numero} Principal</span>}
+        {currentVersion && <span className="pill teal">Modelo oficial · versión {currentVersion.numero}</span>}
       </div> : <Brand />}
       <div className="site-actions">
+        {!activeProject && <button type="button" className="button button-outline" onClick={() => setShowStory(true)}>
+          <CircleHelp size={18} /> ¿Cómo funciona?
+        </button>}
         <Notices key={session.user.id} token={token} />
         {!activeProject && <button className="button button-primary" disabled={!currentList || projectBusy} onClick={showCreateProject}>
           <Plus size={18} /> Nuevo proyecto
@@ -449,98 +470,81 @@ function App() {
     {!activeProject ? <ProjectsHome key={session.user.id} projects={projects} loading={!currentList} error={dataError}
       openProject={selectProject} createProject={showCreateProject} /> : <>
       <nav className="glass workspace-nav" aria-label="Opciones del proyecto">
-        {views.filter(({ key }) => (key !== 'activity' || canUploadBase)
-          && (key !== 'settings' || activeProject.mi_rol === 'propietario'))
-          .map(({ key, label, icon: Icon }) => <button key={key} className="workspace-tab"
+        {views.filter(({ key }) => key !== 'settings' || activeProject.mi_rol === 'propietario')
+          .map(({ key, label, icon: Icon }) => <button key={key} className="workspace-tab" data-seccion={key}
           aria-current={activeView === key ? 'page' : undefined} onClick={() => navigate(key)}>
           <Icon size={19} aria-hidden="true" /> {label}
           {key === 'proposals' && <span>{proposalCount}</span>}
-          {key === 'clashes' && <span>{clashCount}</span>}
         </button>)}
       </nav>
-      <main className={activeView === 'workspace' ? 'workspace-grid' : 'workspace-wide'}>
-        {loadingProject ? <p className="glass empty-surface" role="status">Cargando datos del proyecto…</p>
-          : activeView === 'workspace' ? <>
-            <div className="workspace-stack">
-              <section className="glass viewer-panel" aria-labelledby="viewer-title">
-                <header><div><h1 id="viewer-title">Visor 3D</h1><p>{activeProject.nombre}</p></div>
-                  {currentVersion ? <span className="pill teal">Modelo IFC · v{currentVersion.numero}</span>
-                    : <span className="pill amber">Sin versión principal</span>}
-                </header>
-                {currentVersion ? <ModelViewer key={currentVersion.revision_id} revisionId={currentVersion.revision_id}
-                  token={token} mode="version" /> : <div className="viewer-placeholder">
-                  <IfcIllustration />
-                  <div className="viewer-caption">
-                    <span className="pill">Ilustración de referencia</span>
-                    <h2>Aún no hay modelo</h2>
-                    <p>Cuando se registre la versión inicial, aquí verás el modelo 3D del proyecto.</p>
-                    {!hasBaseVersion && canUpload && <button className="button button-primary" onClick={() => openUpload('initial')}>
-                      <Upload size={17} /> Subir versión inicial
-                    </button>}
-                    {!hasBaseVersion && !canUpload && <p>Un propietario o coordinador debe cargar la versión inicial.</p>}
-                  </div>
-                </div>}
-                <footer><span className="connection"><i data-health={health} />{health === 'online' ? 'API conectada' : health === 'offline' ? 'API sin conexión' : 'Verificando API'}</span>
-                  <button className="button button-outline" onClick={() => navigate('history')}>Ver versiones <ArrowRight size={16} /></button>
-                </footer>
-              </section>
-              {currentData?.versions && <section className="glass workspace-panel">
-                <div className="section-heading">
-                  <h2>Historial de versión principal</h2>
-                  {hasBaseVersion && <DownloadMainVersion key={activeProject.id} projectId={activeProject.id} token={token} />}
+      <main className="workspace-wide">
+        {loadingProject ? <p className="glass empty-surface" role="status">Cargando el proyecto…</p>
+          : activeView === 'workspace' ? <div className="workspace-stack">
+            {!hasBaseVersion ? <section className="glass viewer-panel">
+              <div className="viewer-placeholder">
+                <IfcIllustration />
+                <div className="viewer-caption">
+                  <h2>Empecemos por el modelo oficial</h2>
+                  <p>Sube el primer archivo IFC del edificio. Sobre él trabajará todo el equipo.</p>
+                  {canUpload ? <button className="button button-primary" onClick={() => openUpload('initial')}>
+                    <Upload size={17} /> Subir el primer modelo
+                  </button> : <p>Lo sube el propietario o un coordinador.</p>}
                 </div>
-                <VersionsView versions={versions.slice(0, 3)} mainVersionId={activeProject.version_principal_id} />
+              </div>
+            </section> : <div className="inicio">
+              <div className="inicio-principal">
+              {currentVersion && <section className="glass workspace-panel">
+                <div className="section-heading">
+                  <div><h1>Modelo oficial</h1>
+                    <p className="record-muted">Versión {currentVersion.numero}. Es el edificio que vale para todo el equipo.</p></div>
+                  <DownloadMainVersion key={activeProject.id} projectId={activeProject.id} token={token} />
+                </div>
+                <ModelViewer key={currentVersion.revision_id} revisionId={currentVersion.revision_id} token={token} mode="version" />
               </section>}
-              {canUploadBase && <section className="glass workspace-panel"><h2>Actividad reciente</h2>
-                <ProjectActivity key={activeProject.id} projectId={activeProject.id} compact />
-              </section>}
-            </div>
-            <aside className="workspace-stack" aria-label="Resumen del proyecto">
-              <section className="glass workspace-panel">
-                <div className="section-heading"><h2>Propuestas abiertas</h2><span className="pill">{proposalCount}</span></div>
-                {currentData?.proposals && <ProposalsView proposals={proposalsOpen.slice(0, 3)} openProposal={openProposal} />}
-                <button className="button button-outline" onClick={() => navigate('proposals')}>Todas las propuestas <ArrowRight size={16} /></button>
-              </section>
-              <section className="glass workspace-panel">
-                <div className="section-heading"><h2>Alertas activas</h2><span className="pill amber">{clashCount}</span></div>
-                <button className="button button-outline" onClick={() => navigate('clashes')}>Revisar alertas <ArrowRight size={16} /></button>
-              </section>
-              <section className="glass workspace-panel"><h2>Colaboradores y roles</h2>
-                <button className="button button-outline" onClick={() => navigate('members')}><UsersRound size={17} /> Ver equipo</button>
-              </section>
-            </aside>
-          </> : <section className="glass workspace-panel" aria-labelledby="view-title">
-            <h1 id="view-title">{views.find(({ key }) => key === activeView)?.label}</h1>
+              <details className="glass seccion">
+                <summary><span>Mapa del proyecto: quién está cambiando qué</span></summary>
+                <div className="seccion-cuerpo">
+                  <p className="record-muted">La línea gruesa es el modelo oficial. Cada línea punteada es el trabajo de alguien que todavía no se publica. Toca una para abrirla.</p>
+                  <Mapa lineas={lines.filter((line) => line.estado.tipo !== 'descartada')}
+                    ultima={Math.max(0, ...versions.map((version) => version.numero))} abrir={openProposal} />
+                </div>
+              </details>
+              </div>
+              <PanelPropuestas lineas={pendientes} abrir={openProposal} verTodas={() => navigate('proposals')} />
+            </div>}
+            <p className="connection"><i data-health={health} />{health === 'online' ? 'Conectado' : health === 'offline' ? 'Sin conexión con el servidor' : 'Conectando…'}</p>
+          </div> : <section className={selectedProposalId && activeView === 'proposals' ? '' : 'glass workspace-panel'}
+            aria-label={views.find(({ key }) => key === activeView)?.label}>
+            {!(activeView === 'proposals' && selectedProposalId) && <h1>{views.find(({ key }) => key === activeView)?.label}</h1>}
             {activeView === 'proposals' && currentData?.proposals && (selectedProposalId
               ? <ProposalView key={activeProject.id + '/' + selectedProposalId}
                 proposalId={selectedProposalId} token={token} versions={versions} clashes={clashes}
                 accountId={session.user.id} role={activeProject.mi_rol} archived={activeProject.archivado}
-                mainVersionId={activeProject.version_principal_id} onChanged={(message) => {
+                mainVersionId={activeProject.version_principal_id} authors={authors}
+                abiertas={new Set(proposals.filter((item) => ['abierta', 'ajustes'].includes(item.estado)).map((item) => item.id))}
+                estado={lines.find((line) => line.id === selectedProposalId)?.estado}
+                onChanged={(message) => {
                   setSuccessMessage(message)
                   setReload((value) => value + 1)
                 }}
-                goBack={() => navigate('proposals')} openProposal={openProposal} />
-              : <ProposalsView proposals={proposals} openProposal={openProposal} />)}
-            {activeView === 'clashes' && currentData?.clashes && <ClashesView clashes={clashes} openProposal={openProposal} />}
-            {activeView === 'history' && <>
-              {hasBaseVersion && <DownloadMainVersion key={activeProject.id} projectId={activeProject.id} token={token} />}
-              {canUpload ? <div className="record-card">
-                <button className="button button-primary" onClick={() => openUpload(hasBaseVersion ? 'proposal' : 'initial')}>
-                  <Upload size={18} /> {uploadVersionLabel}
-                </button>
-                <p>{hasBaseVersion
-                  ? 'El IFC se cargará como propuesta. Al aprobarla, se convertirá en la nueva versión principal.'
-                  : 'Carga el primer IFC para registrar la versión principal del proyecto.'}</p>
-              </div> : <p className="record-muted">{activeProject.archivado
-                ? 'El proyecto está archivado.'
-                : hasBaseVersion ? 'Tu rol tiene acceso de lectura al historial.'
-                  : 'Un propietario o coordinador debe cargar la versión inicial.'}</p>}
-              {currentData?.versions && <VersionsView versions={versions} mainVersionId={activeProject.version_principal_id} />}
-            </>}
+                onResolved={() => setReload((value) => value + 1)}
+                goBack={() => navigate('workspace')} openProposal={openProposal} />
+              : !lines.length ? <p className="records-empty">Todavía nadie ha entregado propuestas.</p> : <>
+                <p className="record-muted ayuda-estados">
+                  <span><span className="chip" data-tipo="lista">✓ Lista para publicar</span> No choca con nada del modelo oficial.</span>
+                  <span><span className="chip" data-tipo="decidir">⚠ Falta decidir</span> Tiene un conflicto: algo que ya cambió en el modelo oficial. Hay que elegir qué se queda.</span>
+                </p>
+                <Tarjetas lineas={pendientes} abrir={openProposal} />
+                {lines.some((line) => !sinDecidir(line)) && <details className="grupo grupo-grande">
+                  <summary>Ya decididas · {lines.filter((line) => !sinDecidir(line)).length}</summary>
+                  <Tarjetas lineas={lines.filter((line) => !sinDecidir(line))} abrir={openProposal} accion="Abrir" />
+                </details>}
+              </>)}
+            {activeView === 'history' && (!currentData?.versions ? null : <Versiones key={activeProject.id}
+              versions={versions} proposals={proposals} mainVersionId={activeProject.version_principal_id}
+              projectName={activeProject.nombre} token={token} authors={authors} openProposal={openProposal} />)}
             {activeView === 'members' && <Equipo key={activeProject.id} projectId={activeProject.id} token={token}
               role={activeProject.mi_rol} accountId={session.user.id} archived={activeProject.archivado} />}
-            {activeView === 'activity' && canUploadBase &&
-              <ProjectActivity key={activeProject.id} projectId={activeProject.id} />}
             {activeView === 'settings' && activeProject.mi_rol === 'propietario' &&
               <ProjectSettings key={activeProject.id} project={activeProject} token={token} onSaved={(updated) => {
                 setProjectList((current) => current && {
@@ -556,7 +560,7 @@ function App() {
                 setProjectData(null)
                 navigate('workspace')
                 setSuccessMessage(pendingFiles
-                  ? 'Proyecto eliminado. Quedaron archivos pendientes de limpieza en Storage.'
+                  ? 'Proyecto eliminado. Quedaron archivos pendientes de limpieza.'
                   : 'Proyecto eliminado.')
                 setReload((value) => value + 1)
               }} />}
@@ -564,7 +568,7 @@ function App() {
       </main>
       <Assistant key={activeProject.id} projectId={activeProject.id} token={token} openReference={(reference) => {
         if (reference.tipo === 'propuesta') openProposal(reference.id)
-        else navigate(reference.tipo === 'choque' ? 'clashes' : 'history')
+        else navigate(reference.tipo === 'choque' ? 'proposals' : 'history')
       }} />
     </>}
 
@@ -572,19 +576,19 @@ function App() {
       if (!uploadBusy && event.target === event.currentTarget) setUploadMode(null)
     }}>
       <form className="glass dialog" role="dialog" aria-modal="true" aria-labelledby="upload-title" onSubmit={handleUpload}>
-        <header><h2 id="upload-title">{uploadMode === 'initial' ? 'Subir versión inicial' : 'Subir propuesta IFC'}</h2>
+        <header><h2 id="upload-title">{uploadMode === 'initial' ? 'Subir el primer modelo' : 'Nueva propuesta'}</h2>
           <button type="button" className="button button-icon" aria-label="Cerrar" disabled={uploadBusy} onClick={() => setUploadMode(null)}><X size={20} /></button>
         </header>
-        <p>{uploadMode === 'initial' ? 'Este archivo quedará como versión principal v1 y será la base de las propuestas.'
-          : 'El archivo quedará asociado a la versión principal y a tu disciplina.'}</p>
-        {uploadMode === 'proposal' && <label>Título de la propuesta
-          <input value={uploadTitle} onChange={(event) => setUploadTitle(event.target.value)} maxLength={200} required />
+        <p>{uploadMode === 'initial' ? 'Este archivo será el modelo oficial (versión 1) del que partirá todo el equipo.'
+          : 'Entrega tu copia con los cambios. El modelo oficial no se modifica hasta que se publique.'}</p>
+        {uploadMode === 'proposal' && <label>¿Qué cambiaste?
+          <input placeholder="Ej.: Amplié la ventana de la sala" value={uploadTitle} onChange={(event) => setUploadTitle(event.target.value)} maxLength={200} required />
         </label>}
         <label>Archivo IFC<input type="file" accept=".ifc,application/ifc" onChange={(event) => setSelectedIfc(event.target.files?.[0] || null)} required /></label>
-        <label>Descripción (opcional)<textarea value={uploadMessage} onChange={(event) => setUploadMessage(event.target.value)} maxLength={2000} rows={3} /></label>
+        <label>Algo más para quien revisa (opcional)<textarea value={uploadMessage} onChange={(event) => setUploadMessage(event.target.value)} maxLength={2000} rows={3} /></label>
         {uploadError && <p className="form-error" role="alert">{uploadError}</p>}
         <button type="submit" className="button button-primary" disabled={uploadBusy}>
-          {uploadBusy ? 'Subiendo IFC…' : uploadMode === 'initial' ? 'Registrar versión v1' : 'Crear propuesta'} <ArrowRight size={17} />
+          {uploadBusy ? 'Subiendo…' : uploadMode === 'initial' ? 'Subir modelo' : 'Entregar propuesta'} <ArrowRight size={17} />
         </button>
       </form>
     </div>}
@@ -596,6 +600,8 @@ function App() {
         navigate('workspace')
         setSuccessMessage('Ya eres parte del proyecto.')
       }} />
+    {!invitacionPendiente() && <Bienvenida key={'bienvenida/' + session.user.id} cuenta={session.user.id} verHistoria={() => setShowStory(true)} />}
+    {showStory && <Historia cerrar={() => setShowStory(false)} />}
     {showProjectForm && <div className="modal-backdrop" onMouseDown={(event) => {
       if (!projectBusy && event.target === event.currentTarget) setShowProjectForm(false)
     }}>

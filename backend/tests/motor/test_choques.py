@@ -59,7 +59,7 @@ def test_mover_el_tubo_dentro_de_la_viga_genera_un_choque_alto():
     assert choque.propiedades["penetracion_mm"] == 120
     assert choque.propiedades["zona"] == [2.44, -0.15, 2.74, 2.56, 0.15, 2.86]
     assert "Tuberia B-04" in choque.explicacion and "Viga V-12" in choque.explicacion
-    assert "120 mm" in choque.explicacion
+    assert "12 cm" in choque.explicacion
 
 
 def test_una_penetracion_pequena_es_severidad_media():
