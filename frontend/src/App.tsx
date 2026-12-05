@@ -404,6 +404,7 @@ function App() {
   const proposalCount = activeProject?.propuestas_abiertas ?? proposalsOpen.length
   const clashCount = activeProject?.choques_abiertos ?? clashes.filter((item) => item.estado === 'abierto').length
   const canUpload = activeProject && !activeProject.archivado && (hasBaseVersion ? canUploadProposal : canUploadBase)
+  const uploadVersionLabel = hasBaseVersion ? 'Subir nueva versión IFC' : 'Subir versión inicial IFC'
   const userName = typeof session.user.user_metadata.nombre === 'string'
     ? session.user.user_metadata.nombre : session.user.email ?? 'Mi cuenta'
 
@@ -422,7 +423,7 @@ function App() {
           <Plus size={18} /> Nuevo proyecto
         </button>}
         {canUpload && <button className="button button-primary" onClick={() => openUpload(hasBaseVersion ? 'proposal' : 'initial')}>
-          <Upload size={18} /> {hasBaseVersion ? 'Subir propuesta IFC' : 'Subir versión inicial'}
+          <Upload size={18} /> {uploadVersionLabel}
         </button>}
         <button className="button button-outline account-button" aria-label="Cerrar sesión" title="Cerrar sesión" onClick={handleSignOut}>
           <span className="account-avatar">{userName.charAt(0).toUpperCase()}</span><span className="account-name">{userName}</span>
@@ -511,7 +512,20 @@ function App() {
                 goBack={() => navigate('proposals')} openProposal={openProposal} />
               : <ProposalsView proposals={proposals} openProposal={openProposal} />)}
             {activeView === 'clashes' && currentData?.clashes && <ClashesView clashes={clashes} openProposal={openProposal} />}
-            {activeView === 'history' && currentData?.versions && <VersionsView versions={versions} mainVersionId={activeProject.version_principal_id} />}
+            {activeView === 'history' && <>
+              {canUpload ? <div className="record-card">
+                <button className="button button-primary" onClick={() => openUpload(hasBaseVersion ? 'proposal' : 'initial')}>
+                  <Upload size={18} /> {uploadVersionLabel}
+                </button>
+                <p>{hasBaseVersion
+                  ? 'El IFC se cargará como propuesta. Al aprobarla, se convertirá en la nueva versión principal.'
+                  : 'Carga el primer IFC para registrar la versión principal del proyecto.'}</p>
+              </div> : <p className="record-muted">{activeProject.archivado
+                ? 'El proyecto está archivado.'
+                : hasBaseVersion ? 'Tu rol tiene acceso de lectura al historial.'
+                  : 'Un propietario o coordinador debe cargar la versión inicial.'}</p>}
+              {currentData?.versions && <VersionsView versions={versions} mainVersionId={activeProject.version_principal_id} />}
+            </>}
             {activeView === 'members' && <ProjectMembers key={activeProject.id} projectId={activeProject.id} token={token} />}
             {activeView === 'activity' && canUploadBase &&
               <ProjectActivity key={activeProject.id} projectId={activeProject.id} />}
