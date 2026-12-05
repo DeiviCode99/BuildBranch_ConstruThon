@@ -6,20 +6,26 @@ en lugar de quedarse "procesando" para siempre.
 """
 
 import logging
+import threading
 from uuid import UUID
 
 from supabase import Client
 
 from app import motor
+from app.config import get_settings
 
 logger = logging.getLogger("buildbranch.procesamiento")
 
 MOTOR_NO_DISPONIBLE = "El procesamiento de IFC todavía no está disponible"
 
+# Leer un IFC usa mucha CPU y memoria: si llegan varios a la vez, los demás esperan turno.
+_turnos = threading.BoundedSemaphore(get_settings().motor_simultaneos)
+
 
 def procesar_en_segundo_plano(db: Client, revision_id: UUID) -> None:
     try:
-        motor.procesar_revision(str(revision_id))
+        with _turnos:
+            motor.procesar_revision(str(revision_id), db)
     except NotImplementedError:
         _marcar_error(db, revision_id, MOTOR_NO_DISPONIBLE)
         return

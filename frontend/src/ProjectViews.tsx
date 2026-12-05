@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, GitCommitHorizontal } from 'lucide-react'
 import {
   buildBranchApi, type Clash, type ProjectVersion, type Proposal, type ProposalDetail,
 } from './lib/api'
+import { ModelViewer } from './ModelViewer'
 
 const dateFormat = new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' })
 const labels: Record<string, string> = {
@@ -159,6 +160,10 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
         {revision.error && <p className="record-error">{revision.error}</p>}
       </article>)}</div>
     </section>
+    {latest && <section className="record-detail-section">
+      <h3>Modelo 3D · Revisión {latest.numero}</h3>
+      <ModelViewer key={latest.id} revisionId={latest.id} token={token} mode="cambios" />
+    </section>}
     <section className="record-detail-section">
       <h3>Cambios de la última revisión</h3>
       {latest?.estado === 'lista' ? (

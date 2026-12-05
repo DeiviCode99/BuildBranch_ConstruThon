@@ -1,0 +1,177 @@
+import { useEffect, useRef, useState } from 'react'
+import { Crosshair, RotateCcw } from 'lucide-react'
+import { buildBranchApi } from './lib/api'
+import {
+  COLORES, VisorIfc, type Geometria, type ModoVisor, type OrigenModelo, type Seleccion,
+} from './lib/ifcScene'
+
+const ESPERA_PROCESAMIENTO_MS = 5000
+
+type Estado =
+  | { fase: 'cargando'; texto: string }
+  | { fase: 'procesando' }
+  | { fase: 'error'; texto: string }
+  | { fase: 'listo'; origen: OrigenModelo; geometria: Geometria | null }
+
+const nombresCambio: Record<string, string> = {
+  agregado: 'Agregado', modificado: 'Modificado', eliminado: 'Eliminado',
+}
+
+/** El backend devuelve enlaces firmados completos; si llegan relativos, se completan con Supabase. */
+function resolverEnlace(url: string) {
+  if (/^https?:\/\//.test(url)) return url
+  const base = String(import.meta.env.VITE_SUPABASE_URL ?? '').replace(/\/+$/, '')
+  return base + '/storage/v1' + (url.startsWith('/') ? url : '/' + url)
+}
+
+async function descargar(url: string, signal: AbortSignal) {
+  const respuesta = await fetch(resolverEnlace(url), { signal })
+  if (!respuesta.ok) throw new Error('No se pudo descargar el modelo (' + respuesta.status + ').')
+  return respuesta
+}
+
+function Muestra({ color }: { color: string }) {
+  return <span className="viewer-swatch" style={{ background: color }} aria-hidden="true" />
+}
+
+function Leyenda({ geometria }: { geometria: Geometria }) {
+  const cuenta = (tipo: string) => geometria.elementos.filter((item) => item.cambio === tipo).length
+  const items = [
+    { nombre: 'Agregado', color: COLORES.agregado, total: cuenta('agregado') },
+    { nombre: 'Modificado', color: COLORES.modificado, total: cuenta('modificado') },
+    { nombre: 'Eliminado', color: COLORES.eliminado, total: geometria.eliminados.length },
+    { nombre: 'Choque', color: COLORES.choque, total: geometria.choques.length },
+  ]
+  return <ul className="viewer-legend" aria-label="Leyenda del modelo">
+    {items.map((item) => <li key={item.nombre} className="pill">
+      <Muestra color={item.color} />{item.nombre} · {item.total}
+    </li>)}
+  </ul>
+}
+
+function Ficha({ seleccion }: { seleccion: Seleccion }) {
+  const color = seleccion.choques.length ? COLORES.choque
+    : seleccion.cambio ? COLORES[seleccion.cambio as keyof typeof COLORES] : undefined
+  return <>
+    {(seleccion.cambio || seleccion.choques.length > 0) && <span className="pill">
+      {color && <Muestra color={color} />}
+      {[seleccion.cambio && nombresCambio[seleccion.cambio], seleccion.choques.length && 'Con choque']
+        .filter(Boolean).join(' · ')}
+    </span>}
+    <h2>{seleccion.nombre || seleccion.tipo || 'Elemento IFC'}</h2>
+    <p className="mono">{seleccion.globalId}</p>
+    {(seleccion.tipo || seleccion.nivel) && <p>{[seleccion.tipo, seleccion.nivel].filter(Boolean).join(' · ')}</p>}
+    {seleccion.choques.length > 0 && <ul>{seleccion.choques.map((texto, index) => <li key={index}>{texto}</li>)}</ul>}
+  </>
+}
+
+/**
+ * Visor 3D de una revisión. Pide los enlaces al backend, descarga el IFC y geometria.json,
+ * y los dibuja. En modo "cambios" colorea lo agregado, modificado, eliminado y los choques.
+ */
+export function ModelViewer({ revisionId, token, mode }: {
+  revisionId: string; token: string; mode: ModoVisor
+}) {
+  const lienzo = useRef<HTMLDivElement>(null)
+  const visor = useRef<VisorIfc | null>(null)
+  const [estado, setEstado] = useState<Estado>({ fase: 'cargando', texto: 'Preparando el modelo…' })
+  const [seleccion, setSeleccion] = useState<Seleccion | null>(null)
+  const [intento, setIntento] = useState(0)
+  // Supabase renueva el token cada hora: se usa el último sin volver a descargar el modelo.
+  const ultimoToken = useRef(token)
+  useEffect(() => { ultimoToken.current = token }, [token])
+
+  useEffect(() => {
+    if (!lienzo.current) return
+    const nuevo = new VisorIfc(lienzo.current, setSeleccion)
+    visor.current = nuevo
+    return () => {
+      nuevo.destruir()
+      visor.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const control = new AbortController()
+    let espera: number | undefined
+    const avisar = (texto: string) => setEstado((actual) =>
+      actual.fase === 'procesando' ? actual : { fase: 'cargando', texto })
+
+    async function cargar() {
+      avisar('Preparando el modelo…')
+      const modelo = await buildBranchApi.revisionModel(revisionId, ultimoToken.current, control.signal)
+      if (modelo.estado === 'error') {
+        setEstado({ fase: 'error', texto: 'El motor no pudo procesar este IFC. Revisa el error de la revisión y vuelve a subirlo.' })
+        return
+      }
+      if (modelo.estado !== 'lista') {
+        setEstado({ fase: 'procesando' })
+        espera = window.setTimeout(() => setIntento((valor) => valor + 1), ESPERA_PROCESAMIENTO_MS)
+        return
+      }
+      setEstado({ fase: 'cargando', texto: 'Descargando el IFC…' })
+      const sinFallar = <T,>(promesa: Promise<T>) => promesa.catch((error: unknown) => {
+        if (control.signal.aborted) throw error
+        return null
+      })
+      const [ifc, geometria] = await Promise.all([
+        sinFallar(descargar(modelo.ifc_url, control.signal).then((respuesta) => respuesta.arrayBuffer())),
+        modelo.geometria_url
+          ? sinFallar(descargar(modelo.geometria_url, control.signal).then((respuesta) => respuesta.json() as Promise<Geometria>))
+          : Promise.resolve(null),
+      ])
+      if (!ifc && !geometria) throw new Error('No se pudo descargar el modelo. Intenta de nuevo.')
+      if (control.signal.aborted || !visor.current) return
+      setEstado({ fase: 'cargando', texto: 'Generando la geometría 3D…' })
+      const origen = await visor.current.cargar({ ifc, geometria, modo: mode })
+      if (origen && !control.signal.aborted) setEstado({ fase: 'listo', origen, geometria })
+    }
+
+    cargar().catch((error: unknown) => {
+      if (control.signal.aborted) return
+      setEstado({ fase: 'error', texto: error instanceof Error ? error.message : 'No se pudo mostrar el modelo.' })
+    })
+    return () => {
+      control.abort()
+      window.clearTimeout(espera)
+    }
+  }, [revisionId, mode, intento])
+
+  const reintentar = () => {
+    setEstado({ fase: 'cargando', texto: 'Preparando el modelo…' })
+    setIntento((valor) => valor + 1)
+  }
+
+  return <div className="viewer-placeholder viewer-model" aria-busy={estado.fase === 'cargando'}>
+    <div className="viewer-canvas" ref={lienzo}
+      title="Arrastra para girar, usa la rueda para acercar y haz clic en un elemento para ver sus datos" />
+    {estado.fase === 'listo' && <>
+      {mode === 'cambios' && estado.geometria && <Leyenda geometria={estado.geometria} />}
+      <div className="viewer-tools">
+        <button type="button" className="button button-icon" aria-label="Encuadrar el modelo" title="Encuadrar el modelo"
+          onClick={() => visor.current?.encuadrar()}><Crosshair size={18} /></button>
+      </div>
+    </>}
+    {estado.fase === 'cargando' && <div className="viewer-caption">
+      <span className="pill amber">Cargando</span>
+      <p role="status">{estado.texto}</p>
+    </div>}
+    {estado.fase === 'procesando' && <div className="viewer-caption">
+      <span className="pill amber">En procesamiento</span>
+      <h2>El motor está analizando el IFC</h2>
+      <p role="status">El modelo aparecerá aquí en cuanto termine el análisis.</p>
+    </div>}
+    {estado.fase === 'error' && <div className="viewer-caption">
+      <span className="pill">Sin modelo</span>
+      <h2>No pudimos mostrar el modelo</h2>
+      <p role="alert">{estado.texto}</p>
+      <button type="button" className="button button-outline" onClick={reintentar}><RotateCcw size={16} /> Reintentar</button>
+    </div>}
+    {estado.fase === 'listo' && (seleccion || estado.origen === 'cajas') && <div className="viewer-caption">
+      {seleccion ? <Ficha seleccion={seleccion} /> : <>
+        <span className="pill amber">Vista aproximada</span>
+        <p>No se pudo leer la geometría del IFC en el navegador; se muestran las cajas que calculó el motor.</p>
+      </>}
+    </div>}
+  </div>
+}

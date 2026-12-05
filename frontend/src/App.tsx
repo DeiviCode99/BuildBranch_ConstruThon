@@ -11,6 +11,7 @@ import {
   Assistant, Atmosphere, Brand, Notices, ProjectActivity, ProjectMembers, ProjectSettings, ProjectsHome,
 } from './DesignShell'
 import { IfcIllustration } from './IfcIllustration'
+import { ModelViewer } from './ModelViewer'
 import { ClashesView, ProposalView, ProposalsView, VersionsView } from './ProjectViews'
 import { getSupabaseClient, hasSupabaseConfig } from './lib/supabase'
 
@@ -456,20 +457,22 @@ function App() {
             <div className="workspace-stack">
               <section className="glass viewer-panel" aria-labelledby="viewer-title">
                 <header><div><h1 id="viewer-title">Visor 3D</h1><p>{activeProject.nombre}</p></div>
-                  <span className="pill amber">En construcción</span>
+                  {currentVersion ? <span className="pill teal">Modelo IFC · v{currentVersion.numero}</span>
+                    : <span className="pill amber">Sin versión principal</span>}
                 </header>
-                <div className="viewer-placeholder">
+                {currentVersion ? <ModelViewer key={currentVersion.revision_id} revisionId={currentVersion.revision_id}
+                  token={token} mode="version" /> : <div className="viewer-placeholder">
                   <IfcIllustration />
                   <div className="viewer-caption">
                     <span className="pill">Ilustración de referencia</span>
-                    <h2>Geometría IFC pendiente</h2>
-                    <p>El visor podrá mostrar el modelo del proyecto cuando esté disponible el procesamiento IFC.</p>
+                    <h2>Aún no hay modelo</h2>
+                    <p>Cuando se registre la versión inicial, aquí verás el modelo 3D del proyecto.</p>
                     {!hasBaseVersion && canUpload && <button className="button button-primary" onClick={() => openUpload('initial')}>
                       <Upload size={17} /> Subir versión inicial
                     </button>}
                     {!hasBaseVersion && !canUpload && <p>Un propietario o coordinador debe cargar la versión inicial.</p>}
                   </div>
-                </div>
+                </div>}
                 <footer><span className="connection"><i data-health={health} />{health === 'online' ? 'API conectada' : health === 'offline' ? 'API sin conexión' : 'Verificando API'}</span>
                   <button className="button button-outline" onClick={() => navigate('history')}>Ver versiones <ArrowRight size={16} /></button>
                 </footer>

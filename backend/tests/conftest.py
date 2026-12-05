@@ -71,7 +71,11 @@ class _CubetaFalsa:
         if self.base.error_al_subir:
             raise self.base.error_al_subir
         self.base.subidos[f"{self.nombre}/{path}"] = file
+        self.base.opciones_subida[f"{self.nombre}/{path}"] = file_options or {}
         return SimpleNamespace(path=path)
+
+    def download(self, path):
+        return self.base.subidos[f"{self.nombre}/{path}"]
 
     def remove(self, paths):
         self.base.borrados.extend(f"{self.nombre}/{p}" for p in paths)
@@ -95,6 +99,7 @@ class BaseFalsa:
         self.respuestas = respuestas or {}
         self.llamadas: list[SimpleNamespace] = []
         self.subidos: dict[str, bytes] = {}
+        self.opciones_subida: dict[str, dict] = {}
         self.borrados: list[str] = []
         self.error_al_subir: Exception | None = None
         self.storage = _AlmacenFalso(self)

@@ -25,7 +25,7 @@ def motor_espia(monkeypatch):
     """Reemplaza al Motor IFC: anota qué revisiones se mandaron a procesar."""
     procesadas: list[str] = []
     monkeypatch.setattr(
-        motor, "procesar_revision", lambda revision_id: procesadas.append(revision_id)
+        motor, "procesar_revision", lambda revision_id, db: procesadas.append(revision_id)
     )
     return procesadas
 
@@ -99,7 +99,7 @@ def test_leer_ifc_rechaza_lo_que_no_es_ifc_o_es_muy_grande(nombre, contenido, es
 
 def test_procesamiento_exitoso_deja_la_revision_lista(monkeypatch):
     revision_id = uuid4()
-    monkeypatch.setattr(motor, "procesar_revision", lambda rid: None)
+    monkeypatch.setattr(motor, "procesar_revision", lambda rid, db: None)
     base = BaseFalsa({("revisiones", "select"): respuesta([fila_revision(estado="procesando")])})
     procesar_en_segundo_plano(base, revision_id)
     (actualizacion,) = base.llamadas_a("revisiones", "update")
@@ -108,7 +108,7 @@ def test_procesamiento_exitoso_deja_la_revision_lista(monkeypatch):
 
 
 def test_si_el_motor_ya_marco_la_revision_no_se_toca(monkeypatch):
-    monkeypatch.setattr(motor, "procesar_revision", lambda rid: None)
+    monkeypatch.setattr(motor, "procesar_revision", lambda rid, db: None)
     base = BaseFalsa({("revisiones", "select"): respuesta([fila_revision(estado="lista")])})
     procesar_en_segundo_plano(base, uuid4())
     assert base.llamadas_a("revisiones", "update") == []
@@ -122,7 +122,7 @@ def test_si_el_motor_ya_marco_la_revision_no_se_toca(monkeypatch):
     ],
 )
 def test_si_el_motor_falla_la_revision_queda_en_error_y_se_avisa(monkeypatch, excepcion, texto):
-    def motor_que_falla(revision_id):
+    def motor_que_falla(revision_id, db):
         raise excepcion
 
     monkeypatch.setattr(motor, "procesar_revision", motor_que_falla)
@@ -141,9 +141,7 @@ URL_V1 = f"/proyectos/{PROYECTO_ID}/versiones"
 
 
 def test_subir_v1_guarda_el_archivo_registra_y_manda_a_procesar(api, motor_espia):
-    base = BaseFalsa(
-        {("rpc:registrar_version_inicial", "rpc"): respuesta(fila_revision())}
-    )
+    base = BaseFalsa({("rpc:registrar_version_inicial", "rpc"): respuesta(fila_revision())})
     r = api(base, Rol.COORDINADOR).post(URL_V1, files=archivo(), data={"mensaje": "Modelo base"})
     assert r.status_code == 201
     parametros = parametros_de(base, "registrar_version_inicial")
@@ -245,3 +243,101 @@ def test_revision_de_una_propuesta_ajena_es_404(api, motor_espia):
     base = BaseFalsa()
     assert api(base, rol=None).post(URL_REVISIONES, files=archivo()).status_code == 404
     assert base.subidos == {}
+
+
+def test_el_motor_recibe_la_misma_conexion_a_la_base(monkeypatch):
+    recibidas = []
+    monkeypatch.setattr(motor, "procesar_revision", lambda rid, db: recibidas.append((rid, db)))
+    base = BaseFalsa({("revisiones", "select"): respuesta([fila_revision(estado="lista")])})
+    revision_id = uuid4()
+    procesar_en_segundo_plano(base, revision_id)
+    assert recibidas == [(str(revision_id), base)]
+
+
+def test_no_se_procesan_mas_ifc_a_la_vez_que_el_limite(monkeypatch):
+    """Procesar un IFC usa mucha CPU y memoria: los demás esperan su turno."""
+    import threading
+    import time
+
+    from app.servicios import procesamiento
+
+    monkeypatch.setattr(procesamiento, "_turnos", threading.BoundedSemaphore(2))
+    en_curso, maximo, candado = [0], [0], threading.Lock()
+
+    def motor_lento(revision_id, db):
+        with candado:
+            en_curso[0] += 1
+            maximo[0] = max(maximo[0], en_curso[0])
+        time.sleep(0.05)
+        with candado:
+            en_curso[0] -= 1
+
+    monkeypatch.setattr(motor, "procesar_revision", motor_lento)
+    base = BaseFalsa({("revisiones", "select"): respuesta([fila_revision(estado="lista")])})
+    hilos = [
+        threading.Thread(target=procesar_en_segundo_plano, args=(base, uuid4())) for _ in range(5)
+    ]
+    for hilo in hilos:
+        hilo.start()
+    for hilo in hilos:
+        hilo.join()
+    assert maximo[0] == 2
+
+
+# ------------------------- POST reprocesar revisión -------------------------
+
+
+def url_procesar(revision_id) -> str:
+    return f"/revisiones/{revision_id}/procesar"
+
+
+def test_un_administrador_reprocesa_una_revision_con_error(api, motor_espia):
+    fila = fila_revision(estado="error", error="falló", subida_por=str(uuid4()))
+    base = BaseFalsa(
+        {
+            ("revisiones", "select"): respuesta([fila]),
+            ("revisiones", "update"): respuesta([{**fila, "estado": "procesando", "error": None}]),
+        }
+    )
+    r = api(base, Rol.COORDINADOR).post(url_procesar(fila["id"]))
+
+    assert r.status_code == 202
+    assert r.json()["estado"] == "procesando"
+    (actualizacion,) = base.llamadas_a("revisiones", "update")
+    assert actualizacion.pasos[0][1][0] == {"estado": "procesando", "error": None}
+    assert ("neq", ("estado", "procesando"), {}) in actualizacion.pasos
+    assert motor_espia == [fila["id"]]
+
+
+def test_quien_subio_la_revision_puede_reprocesarla(api, motor_espia):
+    fila = fila_revision(estado="error", error="falló")
+    base = BaseFalsa(
+        {
+            ("revisiones", "select"): respuesta([fila]),
+            ("revisiones", "update"): respuesta([{**fila, "estado": "procesando", "error": None}]),
+        }
+    )
+    assert api(base, Rol.COLABORADOR).post(url_procesar(fila["id"])).status_code == 202
+
+
+def test_otro_colaborador_no_puede_reprocesar(api, motor_espia):
+    fila = fila_revision(estado="error", error="falló", subida_por=str(uuid4()))
+    base = BaseFalsa({("revisiones", "select"): respuesta([fila])})
+    r = api(base, Rol.COLABORADOR).post(url_procesar(fila["id"]))
+    assert r.status_code == 403
+    assert base.llamadas_a("revisiones", "update") == []
+    assert motor_espia == []
+
+
+def test_no_se_reprocesa_una_revision_que_ya_se_esta_procesando(api, motor_espia):
+    fila = fila_revision(estado="procesando")
+    base = BaseFalsa(
+        {("revisiones", "select"): respuesta([fila]), ("revisiones", "update"): respuesta([])}
+    )
+    r = api(base, Rol.PROPIETARIO).post(url_procesar(fila["id"]))
+    assert r.status_code == 409
+    assert motor_espia == []
+
+
+def test_reprocesar_una_revision_ajena_al_usuario_es_404(api, motor_espia):
+    assert api(BaseFalsa(), rol=None).post(url_procesar(uuid4())).status_code == 404
