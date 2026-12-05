@@ -25,6 +25,13 @@ class Settings(BaseSettings):
     max_ifc_mb: int = 50
     motor_simultaneos: int = 2  # IFC procesándose a la vez; en un plan de 1 núcleo, 1
 
+    # Correo saliente (invitaciones). Con Gmail: una contraseña de aplicación.
+    smtp_host: str = "smtp.gmail.com"
+    smtp_puerto: int = 587
+    smtp_usuario: str = ""
+    smtp_clave: str = ""
+    correo_remitente: str = "BuildBranch"  # nombre que ve quien recibe el correo
+
     @property
     def lista_cors(self) -> list[str]:
         return [o.strip() for o in self.cors_origenes.split(",") if o.strip()]

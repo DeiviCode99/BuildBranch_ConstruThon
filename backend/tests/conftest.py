@@ -20,6 +20,7 @@ from app.auth import Usuario
 from app.db import get_db
 from app.main import app
 from app.schemas.comunes import Miembro, Rol
+from app.servicios.correo import get_cartero
 
 ACCIONES = ("select", "insert", "update", "upsert", "delete")
 
@@ -121,8 +122,26 @@ USUARIO_ID = uuid4()
 PROYECTO_ID = uuid4()
 
 
+class CarteroFalso:
+    """Reemplaza al envío por SMTP: anota los correos en vez de mandarlos."""
+
+    def __init__(self):
+        self.enviados: list = []
+        self.falla: Exception | None = None
+
+    def enviar(self, mensaje) -> None:
+        if self.falla:
+            raise self.falla
+        self.enviados.append(mensaje)
+
+
 @pytest.fixture
-def api():
+def cartero() -> CarteroFalso:
+    return CarteroFalso()
+
+
+@pytest.fixture
+def api(cartero):
     """api(base, rol) -> TestClient con sesión iniciada y ese rol en PROYECTO_ID.
 
     rol=None simula a alguien que no es miembro (404 en rutas de proyecto, propuesta o revisión).
@@ -135,6 +154,8 @@ def api():
         disciplina: str = "coordinacion",
     ):
         app.dependency_overrides[get_db] = lambda: base
+        # Ningún test manda correos de verdad, aunque el .env tenga SMTP configurado
+        app.dependency_overrides[get_cartero] = lambda: cartero
         app.dependency_overrides[auth.usuario_actual] = lambda: Usuario(
             id=usuario_id, correo="ana@demo.co"
         )

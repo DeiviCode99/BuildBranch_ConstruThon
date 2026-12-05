@@ -160,6 +160,7 @@ Llena `backend/.env`:
 | `GEMINI_MODEL` | Déjalo como viene |
 | `LLM_API_KEY`, `LLM_MODEL` | Solo si usas `LLM_PROVIDER=claude` |
 | `CORS_ORIGENES`, `FRONTEND_URL` | `http://localhost:5173` |
+| `SMTP_USUARIO`, `SMTP_CLAVE` | Opcional, para enviar las invitaciones por correo: tu Gmail y una [contraseña de aplicación](https://myaccount.google.com/apppasswords). Sin ellas el enlace se copia a mano |
 
 > [!CAUTION]
 > El `.env` nunca se sube al repositorio. La clave secret se salta toda la seguridad de la base: no la compartas por chat ni en capturas.

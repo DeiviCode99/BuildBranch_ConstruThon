@@ -134,6 +134,9 @@ export interface Invitation {
   disciplina: string
   codigo: string
   vence_en: string
+  /** true: el correo salió · false: no salió (ver motivo_correo) · null: no se pidió enviarlo. */
+  correo_enviado?: boolean | null
+  motivo_correo?: string | null
 }
 
 export interface ProposalDetail {
@@ -307,12 +310,14 @@ export const buildBranchApi = {
   },
   invitations: (projectId: string, token: string, signal?: AbortSignal) =>
     request<Invitation[]>('/proyectos/' + projectId + '/invitaciones', token, { signal }),
-  invite: (projectId: string, token: string, correo: string, rol: string, disciplina: string) =>
+  invite: (projectId: string, token: string, correo: string, rol: string, disciplina: string, enviarCorreo = true) =>
     request<Invitation>('/proyectos/' + projectId + '/invitaciones', token, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ correo, rol, disciplina }),
+      body: JSON.stringify({ correo, rol, disciplina, enviar_correo: enviarCorreo }),
     }),
+  sendInvitation: (projectId: string, token: string, id: string) =>
+    request<Invitation>('/proyectos/' + projectId + '/invitaciones/' + id + '/enviar', token, { method: 'POST' }),
   cancelInvitation: (projectId: string, token: string, id: string) =>
     request<void>('/proyectos/' + projectId + '/invitaciones/' + id, token, { method: 'DELETE' }),
   acceptInvitation: (codigo: string, token: string) =>
