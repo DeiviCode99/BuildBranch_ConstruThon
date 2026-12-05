@@ -157,6 +157,19 @@ def test_choque_expone_propuesta_y_revision_solo_del_proyecto(api):
     assert ("eq", ("proyecto_id", str(PROYECTO_ID))) in filtros(base, "revisiones")
 
 
+def test_choques_piden_la_propuesta_por_la_relacion_propuesta_id(api):
+    """revisiones tiene dos llaves hacia propuestas (propuesta_id y fusion_de).
+
+    Sin nombrar cuál usar, Supabase responde con error de ambigüedad (PGRST201)
+    y la ruta termina en 500, que el navegador muestra como error de CORS.
+    """
+    base = BaseFalsa({("choques", "select"): respuesta([choque()])})
+    api(base, Rol.LECTOR).get(f"/proyectos/{PROYECTO_ID}/choques")
+    (consulta,) = base.llamadas_a("revisiones", "select")
+    (columnas,) = consulta.pasos[0][1]
+    assert "propuestas!revisiones_propuesta_id_fkey(" in columnas
+
+
 def test_choques_con_estado_invalido_es_422(api):
     assert api(BaseFalsa()).get(f"/proyectos/{PROYECTO_ID}/choques?estado=raro").status_code == 422
 
