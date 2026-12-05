@@ -503,6 +503,11 @@ function App() {
             {activeView === 'proposals' && currentData?.proposals && (selectedProposalId
               ? <ProposalView key={activeProject.id + '/' + selectedProposalId}
                 proposalId={selectedProposalId} token={token} versions={versions} clashes={clashes}
+                accountId={session.user.id} role={activeProject.mi_rol} archived={activeProject.archivado}
+                mainVersionId={activeProject.version_principal_id} onChanged={(message) => {
+                  setSuccessMessage(message)
+                  setReload((value) => value + 1)
+                }}
                 goBack={() => navigate('proposals')} openProposal={openProposal} />
               : <ProposalsView proposals={proposals} openProposal={openProposal} />)}
             {activeView === 'clashes' && currentData?.clashes && <ClashesView clashes={clashes} openProposal={openProposal} />}
@@ -518,6 +523,16 @@ function App() {
                 setProjectData((current) => current?.summary?.id === updated.id
                   ? { ...current, summary: { ...current.summary, ...updated } } : current)
                 setSuccessMessage('Configuración guardada.')
+              }} onDeleted={(pendingFiles) => {
+                setProjectList((current) => current && {
+                  ...current, selectedId: '', items: current.items.filter((item) => item.id !== activeProject.id),
+                })
+                setProjectData(null)
+                navigate('workspace')
+                setSuccessMessage(pendingFiles
+                  ? 'Proyecto eliminado. Quedaron archivos pendientes de limpieza en Storage.'
+                  : 'Proyecto eliminado.')
+                setReload((value) => value + 1)
               }} />}
           </section>}
       </main>

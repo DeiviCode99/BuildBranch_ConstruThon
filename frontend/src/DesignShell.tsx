@@ -127,11 +127,14 @@ export function ProjectActivity({ projectId, compact = false }: { projectId: str
   </li>)}</ul>
 }
 
-export function ProjectSettings({ project, token, onSaved }: {
+export function ProjectSettings({ project, token, onSaved, onDeleted }: {
   project: Project; token: string; onSaved: (project: Project) => void
+  onDeleted: (pendingFiles: number) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [confirming, setConfirming] = useState(false)
+  const [confirmation, setConfirmation] = useState('')
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
@@ -148,12 +151,50 @@ export function ProjectSettings({ project, token, onSaved }: {
     catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo guardar el proyecto.') }
     finally { setBusy(false) }
   }
-  return <form className="project-settings" onSubmit={save}>
+  async function remove(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || confirmation !== project.nombre) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await buildBranchApi.deleteProject(project.id, token)
+      onDeleted(result.archivos_pendientes)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo eliminar el proyecto.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <>
+    <form className="project-settings" onSubmit={save}>
     <label>Nombre del proyecto<input name="nombre" defaultValue={project.nombre} maxLength={120} required /></label>
     <label>Descripción<textarea name="descripcion" defaultValue={project.descripcion ?? ''} maxLength={2000} rows={4} /></label>
-    {error && <p className="form-error" role="alert">{error}</p>}
     <button className="button button-primary" disabled={busy}>{busy ? 'Guardando…' : 'Guardar cambios'}</button>
-  </form>
+    </form>
+    <section className="record-card project-settings" aria-label="Eliminar proyecto">
+      <h2>Eliminar proyecto</h2>
+      <p>El borrado es definitivo e incluye las propuestas, las versiones y el historial.</p>
+      {confirming ? <form className="project-settings" onSubmit={remove}>
+        <label>Escribe «{project.nombre}» para confirmar
+          <input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoFocus />
+        </label>
+        <div className="record-links">
+          <button type="button" className="button button-outline" disabled={busy} onClick={() => {
+            setConfirmation('')
+            setConfirming(false)
+            setError('')
+          }}>Cancelar</button>
+          <button className="button button-primary" disabled={busy || confirmation !== project.nombre}>
+            {busy ? 'Eliminando…' : 'Eliminar definitivamente'}
+          </button>
+        </div>
+      </form> : <button className="button button-outline" disabled={busy} onClick={() => {
+        setError('')
+        setConfirming(true)
+      }}>Eliminar proyecto</button>}
+    </section>
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </>
 }
 
 export function Notices({ token }: { token: string }) {

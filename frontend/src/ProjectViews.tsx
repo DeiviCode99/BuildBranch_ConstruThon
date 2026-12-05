@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, GitCommitHorizontal } from 'lucide-react'
 import {
   buildBranchApi, type Clash, type ProjectVersion, type Proposal, type ProposalDetail,
@@ -111,13 +111,19 @@ export function ProposalsView({ proposals, openProposal }: {
   </ul>
 }
 
-export function ProposalView({ proposalId, token, versions, clashes, goBack, openProposal }: {
+export function ProposalView({ proposalId, token, versions, clashes, goBack, openProposal,
+  accountId, role, archived, mainVersionId, onChanged }: {
   proposalId: string; token: string; versions: ProjectVersion[]; clashes: Clash[]
   goBack: () => void; openProposal: (id: string) => void
+  accountId: string; role?: string; archived?: boolean; mainVersionId?: string | null
+  onChanged: (message: string) => void
 }) {
   const [result, setResult] = useState<ProposalDetail | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const [comment, setComment] = useState('')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -131,6 +137,57 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
     return () => controller.abort()
   }, [proposalId, token, attempt])
 
+  const processing = result?.revisiones[0]?.estado === 'procesando'
+  useEffect(() => {
+    if (!processing || error) return
+    const timer = window.setTimeout(() => setAttempt((value) => value + 1), 5000)
+    return () => window.clearTimeout(timer)
+  }, [result, processing, error])
+
+  async function change(action: () => Promise<string>) {
+    if (busy) return
+    setBusy(true)
+    setActionError('')
+    try {
+      const message = await action()
+      setResult(null)
+      setAttempt((value) => value + 1)
+      onChanged(message)
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : 'No se pudo completar la acción.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function decide(type: 'aprobacion' | 'ajustes' | 'rechazo') {
+    if (type !== 'aprobacion' && !comment.trim()) {
+      setActionError('Escribe un comentario para indicar el motivo.')
+      return
+    }
+    if (type === 'aprobacion' && !window.confirm('¿Aprobar esta revisión como nueva versión principal?')) return
+    void change(async () => {
+      const decision = await buildBranchApi.decideProposal(proposalId, token, type, comment.trim())
+      setComment('')
+      return decision.version_nueva
+        ? `Aprobada. La versión v${decision.version_nueva} es ahora la principal.`
+        : type === 'ajustes' ? 'Se solicitaron ajustes.' : 'Propuesta rechazada.'
+    })
+  }
+
+  function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const fields = new FormData(form)
+    const file = fields.get('archivo')
+    if (!(file instanceof File) || !file.size) return
+    void change(async () => {
+      await buildBranchApi.uploadRevision(proposalId, token, file, String(fields.get('mensaje') ?? ''))
+      form.reset()
+      return 'Revisión recibida. El motor IFC está procesando el archivo.'
+    })
+  }
+
   const back = <button className="button button-outline" onClick={goBack}><ArrowLeft size={17} /> Volver a propuestas</button>
   if (error) return <div className="record-detail">{back}<p role="alert">{error}</p>
     <button className="button button-outline" onClick={() => { setError(''); setAttempt(attempt + 1) }}>Reintentar</button>
@@ -140,6 +197,13 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
   const latest = revisiones[0]
   const base = versions.find((version) => version.id === propuesta.base_version_id)
   const projectClash = new Map(clashes.map((clash) => [clash.id, clash]))
+  const isAuthor = propuesta.autor_id === accountId
+  const canCoordinate = role === 'propietario' || role === 'coordinador'
+  const isOpen = propuesta.estado === 'abierta'
+  const isActive = isOpen || propuesta.estado === 'ajustes'
+  const canDecide = !archived && canCoordinate && !isAuthor && isActive && Boolean(latest)
+  const canApprove = isOpen && latest?.estado === 'lista' && !propuesta.desactualizada
+    && propuesta.base_version_id === mainVersionId
 
   return <div className="record-detail">
     {back}
@@ -150,8 +214,19 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
       <Badge value={propuesta.estado} />
     </header>
     {propuesta.desactualizada && <p className="records-empty">Esta propuesta parte de una versión anterior.</p>}
+    {actionError && <p className="form-error" role="alert">{actionError}</p>}
     <section className="record-detail-section">
       <h3>Revisiones</h3>
+      {isAuthor && isActive && !archived && <form className="project-settings record-card" onSubmit={upload}>
+        <label>Nueva revisión IFC<input name="archivo" type="file" accept=".ifc" required /></label>
+        <label>Comentario (opcional)<input name="mensaje" maxLength={2000} /></label>
+        <button className="button button-primary" disabled={busy}>Subir revisión</button>
+      </form>}
+      {latest?.estado === 'error' && !archived && (canCoordinate || isAuthor) &&
+        <button className="button button-outline" disabled={busy} onClick={() => void change(async () => {
+          await buildBranchApi.reprocessRevision(latest.id, token)
+          return 'Se volvió a solicitar el procesamiento del IFC.'
+        })}>Reprocesar última revisión</button>}
       {!latest && <p className="records-empty">Todavía no hay revisiones.</p>}
       <div className="records-list">{revisiones.map((revision) => <article key={revision.id} className="record-card">
         <div className="record-heading"><h4>Revisión {revision.numero}</h4><Badge value={revision.estado} /></div>
@@ -162,7 +237,7 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
     </section>
     {latest && <section className="record-detail-section">
       <h3>Modelo 3D · Revisión {latest.numero}</h3>
-      <ModelViewer key={latest.id} revisionId={latest.id} token={token} mode="cambios" />
+      <ModelViewer key={`${latest.id}/${latest.estado}`} revisionId={latest.id} token={token} mode="cambios" />
     </section>}
     <section className="record-detail-section">
       <h3>Cambios de la última revisión</h3>
@@ -186,6 +261,16 @@ export function ProposalView({ proposalId, token, versions, clashes, goBack, ope
     </section>
     <section className="record-detail-section">
       <h3>Decisiones</h3>
+      {canDecide && <div className="project-settings record-card">
+        <label>Comentario de la decisión<textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={2000} rows={3} /></label>
+        {!canApprove && <p className="record-muted">Para aprobar, la propuesta debe estar abierta, al día con la versión principal y con su última revisión lista.</p>}
+        <div className="record-links">
+          <button className="button button-primary" disabled={busy || !canApprove} onClick={() => decide('aprobacion')}>Aprobar como versión principal</button>
+          <button className="button button-outline" disabled={busy || !isOpen} onClick={() => decide('ajustes')}>Pedir ajustes</button>
+          <button className="button button-outline" disabled={busy} onClick={() => decide('rechazo')}>Rechazar</button>
+        </div>
+      </div>}
+      {isActive && canCoordinate && isAuthor && <p className="record-muted">Otro propietario o coordinador debe decidir sobre tu propuesta.</p>}
       {decisiones.length ? <div className="records-list">{decisiones.map((decision) => <article key={decision.id} className="record-card">
         <div className="record-heading"><h4>{label(decision.tipo)}</h4>
           <time className="record-muted">{dateFormat.format(new Date(decision.fecha))}</time></div>

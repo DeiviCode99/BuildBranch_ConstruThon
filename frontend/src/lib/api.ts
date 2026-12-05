@@ -183,6 +183,8 @@ export const buildBranchApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ nombre, descripcion: descripcion || null }),
     }),
+  deleteProject: (id: string, token: string) =>
+    request<{ archivos_pendientes: number }>('/proyectos/' + id, token, { method: 'DELETE' }),
   members: (id: string, token: string, signal?: AbortSignal) =>
     request<ProjectMember[]>('/proyectos/' + id + '/miembros', token, { signal }),
   assistantHistory: (id: string, token: string, signal?: AbortSignal) =>
@@ -217,6 +219,14 @@ export const buildBranchApi = {
   },
   proposal: (id: string, token: string, signal?: AbortSignal) =>
     request<ProposalDetail>('/propuestas/' + id, token, { signal }),
+  uploadRevision: (id: string, token: string, archivo: File, mensaje: string) => {
+    const body = new FormData()
+    body.set('archivo', archivo)
+    if (mensaje.trim()) body.set('mensaje', mensaje.trim())
+    return request<Revision>('/propuestas/' + id + '/revisiones', token, { method: 'POST', body })
+  },
+  reprocessRevision: (id: string, token: string) =>
+    request<Revision>('/revisiones/' + id + '/procesar', token, { method: 'POST' }),
   decideProposal: (id: string, token: string, tipo: 'aprobacion' | 'ajustes' | 'rechazo', comentario?: string) =>
     request<{ decision: { tipo: string }; propuesta: Proposal; version_nueva?: number | null }>('/propuestas/' + id + '/decision', token, {
       method: 'POST',
